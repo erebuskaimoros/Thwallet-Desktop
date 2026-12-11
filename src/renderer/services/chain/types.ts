@@ -11,6 +11,7 @@ import { LiveData } from '../../helpers/rx/liveData'
 import { AssetWithDecimal, AssetWithAmount } from '../../types/asgardex'
 import { PoolAddress } from '../midgard/midgardTypes'
 import { TxStagesRD } from '../thorchain/types'
+import type { ValidatedV3Execution } from '../thorchainV3/validation'
 import type { UtxoSelectionPreferences } from '../utxo/coinControl.types'
 import { ApiError, TxHashRD } from '../wallet/types'
 
@@ -185,6 +186,25 @@ export type SwapCFHandler = (p: SendTxParams) => SwapCFTxState$
 export type OneClickRegisterDeposit = (txHash: string, depositAddress: string) => Promise<void>
 
 export type SwapOneClickHandler = (p: SendTxParams, registerDeposit?: OneClickRegisterDeposit) => SwapCFTxState$
+
+/** Optional post-broadcast callback to notify THORChain Swap API v3 `/v3/signed` and start `/v3/track`. */
+export type V3RegisterSigned = (txHash: string, uuid: string) => Promise<void>
+
+export type SwapV3TxParams = {
+  readonly validated: ValidatedV3Execution
+  readonly uuid?: string
+  readonly asset: AnyAsset
+  readonly amount: BaseAmount
+  readonly walletType: WalletType
+  readonly sender: Address
+  readonly walletAccount: number
+  readonly walletIndex: number
+  readonly hdMode: HDMode
+  readonly protocol: Chain
+  readonly sendMax?: boolean
+}
+
+export type SwapV3Handler = (p: SwapV3TxParams, registerSigned?: V3RegisterSigned) => SwapCFTxState$
 
 export type PoolFeeLD = LiveData<Error, AssetWithAmount>
 

@@ -318,7 +318,9 @@ export const sendTx = async ({
   gasMultiplier,
   sendMax,
   selectedUtxos,
-  utxoSelectionPreferences
+  utxoSelectionPreferences,
+  isMemoEncoded,
+  gasLimit
 }: IPCLedgerSendTxParams): Promise<E.Either<LedgerError, TxHash>> => {
   if (!isSupportedChain(chain) || unsupportedChains.includes(chain)) {
     return E.left({
@@ -362,7 +364,9 @@ export const sendTx = async ({
       gasMultiplier,
       sendMax,
       selectedUtxos,
-      utxoSelectionPreferences
+      utxoSelectionPreferences,
+      isMemoEncoded,
+      gasLimit
     })
   } catch (error) {
     return E.left({

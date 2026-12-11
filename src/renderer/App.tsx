@@ -29,6 +29,7 @@ import { SuiProvider } from './contexts/SuiContext'
 import { ThemeProvider } from './contexts/ThemeContext'
 import { ThorchainProvider } from './contexts/ThorchainContext'
 import { ThorchainQueryProvider } from './contexts/ThorchainQueryContext'
+import { ThorchainV3Provider } from './contexts/ThorchainV3Context'
 import { TronProvider } from './contexts/TronContext'
 import { UserBondProvidersProvider } from './contexts/UserBondProvidersContext'
 import { UserNodesProvider } from './contexts/UserNodesContext'
@@ -73,13 +74,15 @@ export const App = (): JSX.Element => {
                                                                 <UserBondProvidersProvider>
                                                                   <ChainflipProvider>
                                                                     <OneClickProvider>
-                                                                      <I18nProvider>
-                                                                        <Router>
-                                                                          <ThemeProvider>
-                                                                            <AppView />
-                                                                          </ThemeProvider>
-                                                                        </Router>
-                                                                      </I18nProvider>
+                                                                      <ThorchainV3Provider>
+                                                                        <I18nProvider>
+                                                                          <Router>
+                                                                            <ThemeProvider>
+                                                                              <AppView />
+                                                                            </ThemeProvider>
+                                                                          </Router>
+                                                                        </I18nProvider>
+                                                                      </ThorchainV3Provider>
                                                                     </OneClickProvider>
                                                                   </ChainflipProvider>
                                                                 </UserBondProvidersProvider>

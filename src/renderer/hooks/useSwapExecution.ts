@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import * as RD from '@devexperts/remote-data-ts'
 import type { ChainflipDepositChannel } from '@xchainjs/xchain-aggregator'
@@ -8,19 +8,22 @@ import {
   AnyAsset,
   BaseAmount,
   baseAmount,
+  baseToAsset,
   CryptoAmount,
   isTokenAsset,
   isTradeAsset,
   isSynthAsset,
   isSecuredAsset
 } from '@xchainjs/xchain-util'
+import BigNumber from 'bignumber.js'
 import { function as FP, option as O } from 'fp-ts'
 import { useObservableState } from 'observable-hooks'
 import * as Rx from 'rxjs'
-import { isTCYAsset } from '../../shared/utils/chainIds'
+import { isTCYAsset, MAYAChain, THORChain } from '../../shared/utils/chainIds'
 
 import type { ExtendedQuoteSwap } from '../components/swap/Swap.types'
 import { capNativeRuneDeposit } from '../components/swap/Swap.utils'
+import { useThorchainV3Context } from '../contexts/ThorchainV3Context'
 import { useWalletContext } from '../contexts/WalletContext'
 import { isMaxSweepAsset, isRujiAsset, isRuneNativeAsset } from '../helpers/assetHelper'
 import {
@@ -34,6 +37,7 @@ import { applyStreamingToMemo, updateMemo, updateMemoWithFullAsset } from '../he
 import { isBtcTaprootAddress } from '../helpers/protocolTradingHalt'
 import { poolAddressForQuote } from '../helpers/tradeQuote'
 import { INITIAL_SWAP_STATE } from '../services/chain/const'
+import { swapV3$ as defaultSwapV3$ } from '../services/chain/transaction/swap'
 import {
   SwapTxParams,
   SwapTxState,
@@ -41,19 +45,40 @@ import {
   SwapHandler,
   SwapCFHandler,
   SwapOneClickHandler,
+  SwapV3Handler,
   SwapFees
 } from '../services/chain/types'
 import { PoolAddress } from '../services/midgard/midgardTypes'
+import {
+  buildV3PreviewRequest,
+  mergeV3RouteWithCommit,
+  validateCommittedV3Swap,
+  type V3QuoteMeta
+} from '../services/thorchainV3'
 import { ErrorId, WalletBalance, isStandaloneLedgerMode } from '../services/wallet/types'
+import { HDMode, WalletType } from '../../shared/wallet/types'
 import { useAggregator } from '../store/aggregator/hooks'
 import { useSubscriptionState } from './useSubscriptionState'
 
 const logger = createScopedLogger('SwapExecution')
 
+export type V3SwapExecutionParams = {
+  v3Meta: V3QuoteMeta
+  asset: AnyAsset
+  amount: BaseAmount
+  sender: string
+  walletType: WalletType
+  walletAccount: number
+  walletIndex: number
+  hdMode: HDMode
+  sendMax?: boolean
+}
+
 type UseSwapExecutionParams = {
   swap$: SwapHandler
   swapCF$: SwapCFHandler
   swapOneClick$: SwapOneClickHandler
+  swapV3$?: SwapV3Handler
   selectedQuote: O.Option<ExtendedQuoteSwap>
   sourceAsset: AnyAsset
   /** Destination asset for Chainflip channel open (egress). */
@@ -77,11 +102,14 @@ type UseSwapExecutionResult = {
   swapParams: O.Option<SwapTxParams>
   cfSwapParams: O.Option<SendTxParams>
   oneClickSwapParams: O.Option<SendTxParams>
+  v3SwapParams: O.Option<V3SwapExecutionParams>
   submitSwap: () => void
   /** Opens a Chainflip deposit channel then broadcasts the transfer. */
   submitCFSwap: () => Promise<void>
   /** Fetches a wet OneClick deposit address then broadcasts the transfer. */
   submitOneClickSwap: () => Promise<void>
+  /** Runs just-in-time `/v3/preview` → `/v3/commit` → pre-sign validation → broadcast → `/v3/signed`. */
+  submitV3Swap: () => Promise<void>
   resetSwapState: () => void
   subscribeSwapState: (s: import('rxjs').Observable<SwapTxState>) => void
   swapStartTime: number
@@ -96,6 +124,7 @@ export const useSwapExecution = ({
   swap$,
   swapCF$,
   swapOneClick$,
+  swapV3$ = defaultSwapV3$,
   selectedQuote,
   sourceAsset,
   targetAsset,
@@ -112,6 +141,7 @@ export const useSwapExecution = ({
   streamingQuantity
 }: UseSwapExecutionParams): UseSwapExecutionResult => {
   const { appWalletService } = useWalletContext()
+  const { client: thorchainV3Client, transactionTrackingService: v3TrackingService } = useThorchainV3Context()
   const { requestChainflipDepositAddress, requestOneClickDepositAddress, submitOneClickDeposit, isBoostEnabled } =
     useAggregator()
   const appWalletState = useObservableState(appWalletService.appWalletState$)
@@ -121,7 +151,7 @@ export const useSwapExecution = ({
 
   const {
     state: swapState,
-    reset: resetSwapState,
+    reset: rawResetSwapState,
     subscribe: subscribeSwapState
   } = useSubscriptionState<SwapTxState>(INITIAL_SWAP_STATE)
 
@@ -129,6 +159,28 @@ export const useSwapExecution = ({
   const lastTrackedTxHashRef = useRef<string | null>(null)
   const lastCFChannelRef = useRef<ChainflipDepositChannel | null>(null)
   const lastOneClickDepositAddressRef = useRef<string | null>(null)
+  const v3SubmitGenRef = useRef<number>(0)
+  const v3InFlightRef = useRef<boolean>(false)
+  const v3AbortRef = useRef<AbortController | null>(null)
+
+  const resetSwapState = useCallback(() => {
+    // Cancel any in-flight /v3/preview or /v3/commit so modal close / cancel / unmount
+    // can never broadcast a transaction after the user cancelled.
+    v3SubmitGenRef.current += 1
+    v3InFlightRef.current = false
+    v3AbortRef.current?.abort()
+    v3AbortRef.current = null
+    rawResetSwapState()
+  }, [rawResetSwapState])
+
+  useEffect(() => {
+    return () => {
+      v3SubmitGenRef.current += 1
+      v3InFlightRef.current = false
+      v3AbortRef.current?.abort()
+      v3AbortRef.current = null
+    }
+  }, [])
 
   // Build swap params (THORChain / Maya)
   const swapParams: O.Option<SwapTxParams> = useMemo(() => {
@@ -137,6 +189,8 @@ export const useSwapExecution = ({
     const oPoolAddress: O.Option<PoolAddress> = FP.pipe(
       selectedQuote,
       O.chain((quoteSwap) => {
+        // v3 quotes execute via submitV3Swap (mutually exclusive with direct swapParams)
+        if (quoteSwap.v3Meta) return O.none
         const cached =
           quoteSwap.protocol === 'Thorchain'
             ? poolAddressThor
@@ -250,7 +304,7 @@ export const useSwapExecution = ({
     FP.pipe(
       sequenceTOption(sourceWalletBalance, selectedQuote),
       O.chain(([{ walletType, walletAddress, walletAccount, walletIndex, hdMode }, quoteSwap]) => {
-        if (!allowedProtocols.includes(quoteSwap.protocol)) return O.none
+        if (quoteSwap.v3Meta || !allowedProtocols.includes(quoteSwap.protocol)) return O.none
 
         let amountToSwapAdjusted = amountToSwap
 
@@ -509,14 +563,286 @@ export const useSwapExecution = ({
     swapOneClick$
   ])
 
+  // Build THORChain Swap API v3 params (mutually exclusive with swapParams / cfSwapParams / oneClickSwapParams)
+  const v3SwapParams: O.Option<V3SwapExecutionParams> = useMemo(
+    () =>
+      FP.pipe(
+        sequenceTOption(sourceWalletBalance, selectedQuote),
+        O.chain(([{ walletType, walletAddress, walletAccount, walletIndex, hdMode }, quoteSwap]) => {
+          if (!quoteSwap.v3Meta) return O.none
+
+          let amountToSwapAdjusted = amountToSwap
+          if (isRuneNativeAsset(sourceAsset)) {
+            amountToSwapAdjusted = capNativeRuneDeposit(amountToSwapAdjusted, sourceChainBalance)
+          } else if (
+            !isTokenAsset(sourceAsset) &&
+            !isTradeAsset(sourceAsset) &&
+            !isSynthAsset(sourceAsset) &&
+            !isSecuredAsset(sourceAsset) &&
+            !isTCYAsset(sourceAsset) &&
+            !isRujiAsset(sourceAsset)
+          ) {
+            if (sourceChainBalance.lt(amountToSwapAdjusted.plus(swapFees.inFee.amount))) {
+              const adjusted = sourceChainBalance.minus(swapFees.inFee.amount)
+              amountToSwapAdjusted = adjusted.gt(baseAmount(0, adjusted.decimal))
+                ? adjusted
+                : baseAmount(0, adjusted.decimal)
+            }
+          }
+
+          const finalWalletAddress =
+            appWalletState && isStandaloneLedgerMode(appWalletState) && standaloneLedgerState?.address
+              ? standaloneLedgerState.address.address
+              : walletAddress
+          const finalWalletAccount =
+            appWalletState && isStandaloneLedgerMode(appWalletState) && standaloneLedgerState?.address
+              ? standaloneLedgerState.address.walletAccount
+              : walletAccount
+          const finalWalletIndex =
+            appWalletState && isStandaloneLedgerMode(appWalletState) && standaloneLedgerState?.address
+              ? standaloneLedgerState.address.walletIndex
+              : walletIndex
+          const finalHDMode =
+            appWalletState && isStandaloneLedgerMode(appWalletState) && standaloneLedgerState?.address
+              ? standaloneLedgerState.address.hdMode
+              : hdMode
+
+          const destinationIsTaproot = O.isSome(destinationAddress) && isBtcTaprootAddress(destinationAddress.value)
+          if (quoteSwap.protocol === 'Mayachain' && (isBtcTaprootAddress(finalWalletAddress) || destinationIsTaproot)) {
+            return O.none
+          }
+
+          return O.some({
+            v3Meta: quoteSwap.v3Meta,
+            asset: sourceAsset,
+            amount: amountToSwapAdjusted,
+            sender: finalWalletAddress,
+            walletType,
+            walletAccount: finalWalletAccount,
+            walletIndex: finalWalletIndex,
+            hdMode: finalHDMode,
+            sendMax: isSourceMaxSweep ? isSendMax : undefined
+          })
+        })
+      ),
+    [
+      sourceWalletBalance,
+      selectedQuote,
+      amountToSwap,
+      sourceAsset,
+      sourceChainBalance,
+      swapFees.inFee.amount,
+      appWalletState,
+      standaloneLedgerState?.address,
+      destinationAddress,
+      isSourceMaxSweep,
+      isSendMax
+    ]
+  )
+
+  const publishV3SubmitFailure = useCallback(
+    (error: unknown) => {
+      const msg = error instanceof Error ? error.message : 'THORChain v3 swap commit failed'
+      logger.error('THORChain v3 submit failed before broadcast', error)
+      setSwapStartTime(Date.now())
+      subscribeSwapState(Rx.of({ swapTx: RD.failure({ errorId: ErrorId.SEND_TX, msg }) }))
+    },
+    [subscribeSwapState]
+  )
+
+  const submitV3Swap = useCallback(async () => {
+    if (v3InFlightRef.current) {
+      logger.warn('Ignoring duplicate THORChain v3 swap submit while commit is already in flight')
+      return
+    }
+    if (O.isNone(v3SwapParams) || O.isNone(destinationAddress)) {
+      const error = new Error('Missing THORChain v3 swap params or destination address')
+      publishV3SubmitFailure(error)
+      throw error
+    }
+
+    const params = v3SwapParams.value
+    const { v3Meta } = params
+    const destAddr = destinationAddress.value
+
+    const submitGen = ++v3SubmitGenRef.current
+    v3InFlightRef.current = true
+    const abortController = new AbortController()
+    v3AbortRef.current = abortController
+
+    // Clear stale OneClick deposit address so non-NEAR or failed submits never reuse an old address
+    lastOneClickDepositAddressRef.current = null
+
+    setSwapStartTime(Date.now())
+    subscribeSwapState(Rx.of({ swapTx: RD.pending }))
+
+    const sellAmountDecimal = baseToAsset(params.amount).amount()
+    const sellAmountDecimalStr = sellAmountDecimal.toFixed()
+
+    logger.info('Previewing & committing THORChain Swap API v3 route', {
+      provider: v3Meta.provider,
+      sellAsset: v3Meta.sellAssetId,
+      buyAsset: v3Meta.buyAssetId
+    })
+
+    const isStale = () => submitGen !== v3SubmitGenRef.current || abortController.signal.aborted
+
+    let previewRoute
+    let committedRoute
+    try {
+      const previewReq = buildV3PreviewRequest({
+        v3Meta,
+        sellAmountDecimalStr,
+        sourceAddress: params.sender,
+        destinationAddress: destAddr
+      })
+      previewRoute = await thorchainV3Client.preview(previewReq, v3Meta.sessionId, abortController.signal)
+      if (isStale()) return
+
+      const previewToken = previewRoute.previewToken?.trim()
+      if (previewToken) {
+        const commitResp = await thorchainV3Client.commit({ previewToken }, v3Meta.sessionId, abortController.signal)
+        if (isStale()) return
+
+        const commitStatus = commitResp.status?.trim().toLowerCase()
+        const failedStatuses = new Set([
+          'failed',
+          'expired',
+          'rate_changed',
+          'refresh_required',
+          'provider_error',
+          'in_progress',
+          'rejected',
+          'cancelled'
+        ])
+        if (!commitStatus || failedStatuses.has(commitStatus)) {
+          throw new Error(`THORChain v3 /commit returned non-committed status "${commitResp.status ?? 'unknown'}"`)
+        }
+        committedRoute = mergeV3RouteWithCommit(previewRoute, commitResp)
+      } else if (previewRoute.execution) {
+        committedRoute = previewRoute
+      } else {
+        throw new Error('THORChain v3 /preview returned neither a previewToken nor executable instructions')
+      }
+    } catch (error) {
+      v3InFlightRef.current = false
+      if (isStale()) return
+      publishV3SubmitFailure(error)
+      throw error
+    }
+
+    if (isStale()) {
+      v3InFlightRef.current = false
+      return
+    }
+
+    const previewMinBuy =
+      previewRoute.minBuyAmount !== null && previewRoute.minBuyAmount !== undefined
+        ? new BigNumber(previewRoute.minBuyAmount)
+        : undefined
+    const protocolChain = v3Meta.provider.toUpperCase().startsWith('MAYACHAIN') ? MAYAChain : THORChain
+    const consensusRouter =
+      v3Meta.provider.toUpperCase() === 'THORCHAIN'
+        ? FP.pipe(
+            poolAddressThor,
+            O.chain(({ router }) => router),
+            O.toUndefined
+          )
+        : v3Meta.provider.toUpperCase() === 'MAYACHAIN'
+          ? FP.pipe(
+              poolAddressMaya,
+              O.chain(({ router }) => router),
+              O.toUndefined
+            )
+          : undefined
+
+    let validated
+    try {
+      validated = validateCommittedV3Swap({
+        provider: v3Meta.provider,
+        route: committedRoute,
+        sourceAsset: params.asset,
+        sourceDecimal: params.amount.decimal,
+        sender: params.sender,
+        expectedDestination: destAddr,
+        requestedSellAmount: sellAmountDecimal,
+        quotedExpectedBuyAmount: new BigNumber(v3Meta.expectedBuyAmount),
+        previewMinBuyAmount: previewMinBuy,
+        expectedApprovalSpender: consensusRouter ?? v3Meta.approvalSpender,
+        slipTolerancePercent: v3Meta.slippage
+      })
+    } catch (error) {
+      v3InFlightRef.current = false
+      publishV3SubmitFailure(error)
+      throw error
+    }
+
+    if (isStale()) {
+      v3InFlightRef.current = false
+      return
+    }
+
+    if (v3Meta.provider.toUpperCase() === 'NEAR' && validated.execution.depositAddress) {
+      lastOneClickDepositAddressRef.current = validated.execution.depositAddress.trim()
+    }
+
+    const uuid = committedRoute.uuid?.trim() || undefined
+    v3InFlightRef.current = false
+
+    subscribeSwapState(
+      swapV3$(
+        {
+          validated,
+          uuid,
+          asset: params.asset,
+          amount: params.amount,
+          walletType: params.walletType,
+          sender: params.sender,
+          walletAccount: params.walletAccount,
+          walletIndex: params.walletIndex,
+          hdMode: params.hdMode,
+          protocol: protocolChain,
+          sendMax: params.sendMax
+        },
+        async (txHash, swapUuid) => {
+          try {
+            await thorchainV3Client.signed({ uuid: swapUuid, inboundTxHash: txHash }, v3Meta.sessionId)
+          } finally {
+            // Always register local /v3/track polling even if /v3/signed notification fails transiently
+            v3TrackingService.addTransaction({
+              uuid: swapUuid,
+              inboundTxHash: txHash,
+              provider: v3Meta.provider,
+              fromAsset: v3Meta.sellAssetId,
+              toAsset: v3Meta.buyAssetId,
+              amount: sellAmountDecimalStr
+            })
+          }
+        }
+      )
+    )
+  }, [
+    v3SwapParams,
+    destinationAddress,
+    publishV3SubmitFailure,
+    subscribeSwapState,
+    thorchainV3Client,
+    poolAddressThor,
+    poolAddressMaya,
+    swapV3$,
+    v3TrackingService
+  ])
+
   return {
     swapState,
     swapParams,
     cfSwapParams,
     oneClickSwapParams,
+    v3SwapParams,
     submitSwap,
     submitCFSwap,
     submitOneClickSwap,
+    submitV3Swap,
     resetSwapState,
     subscribeSwapState,
     swapStartTime,

@@ -35,6 +35,7 @@ import {
   AllowanceParams,
   TransactionService,
   IsApprovedLD,
+  SendContractCallTxParams,
   SendPoolTxParams,
   IsApproveParams,
   SendTxParams,
@@ -42,7 +43,12 @@ import {
   Client$,
   Client as EvmClient
 } from '../types'
-import { createVultisigEvmApprove, createVultisigEvmPoolTx, createVultisigEvmTx } from '../vultisigTx'
+import {
+  createVultisigEvmApprove,
+  createVultisigEvmContractCallTx,
+  createVultisigEvmPoolTx,
+  createVultisigEvmTx
+} from '../vultisigTx'
 
 export type EvmTransactionConfig = {
   chain: Chain
@@ -622,10 +628,176 @@ export const createEvmTransactionService = (
   }
 
   // Vultisig transaction handlers - MPC signing
-  // Use readOnlyClient$ (enhancedClient$) so pool/approve handlers work without keystore
+  // Use readOnlyClient$ (enhancedClient$) so pool/approve/contract-call handlers work without keystore
   const sendVultisigTx = createVultisigEvmTx(readOnlyClient$, chain)
   const sendVultisigPoolTx = createVultisigEvmPoolTx(readOnlyClient$, chain)
+  const sendVultisigContractCallTx = createVultisigEvmContractCallTx(readOnlyClient$, chain)
   const sendVultisigApprove = createVultisigEvmApprove(readOnlyClient$, chain)
+
+  const runSendContractCallTx$ = (
+    client: EvmClient,
+    params: SendContractCallTxParams,
+    gasMultiplier: number
+  ): TxHashLD => {
+    const failure$ = (msg: string) =>
+      Rx.of<RD.RemoteData<ApiError, never>>(
+        RD.failure({
+          errorId: ErrorId.SEND_TX,
+          msg
+        })
+      )
+
+    return FP.pipe(
+      Rx.from(
+        (async (): Promise<TxHash> => {
+          const nativeAsset = client.getAssetInfo()
+          const rawGasPrices = await client.estimateGasPrices()
+          const gasPrices = applyGasMultiplier(rawGasPrices, gasMultiplier)
+          const latestBlock = await client.getProvider().getBlock('latest')
+          const transferFees = evmTransferFees(gasPrices, params.feeOption, latestBlock?.baseFeePerGas)
+          const valueAmount = baseAmount(params.valueWei || '0', nativeAsset.decimal)
+
+          const parsedGas =
+            params.gasLimit && /^\d+$/.test(params.gasLimit.trim()) ? new BigNumber(params.gasLimit.trim()) : undefined
+
+          let gasLimit: BigNumber
+          if (parsedGas && parsedGas.gt(0)) {
+            gasLimit = parsedGas
+          } else {
+            try {
+              const senderAddress = await client.getAddressAsync(params.walletIndex)
+              gasLimit = await client.estimateGasLimit({
+                asset: nativeAsset.asset,
+                amount: valueAmount,
+                recipient: params.to,
+                memo: params.data,
+                from: senderAddress,
+                isMemoEncoded: true
+              })
+            } catch {
+              gasLimit = new BigNumber(defaultGasLimit)
+            }
+          }
+
+          return client.transfer({
+            asset: nativeAsset.asset,
+            amount: valueAmount,
+            recipient: params.to,
+            memo: params.data,
+            isMemoEncoded: true,
+            ...transferFees,
+            gasLimit,
+            walletIndex: params.walletIndex
+          })
+        })()
+      ),
+      RxOp.map(RD.success),
+      RxOp.catchError((error): TxHashLD => failure$(error?.message ?? error.toString())),
+      RxOp.startWith(RD.pending)
+    )
+  }
+
+  const sendLedgerContractCallTx = ({
+    network,
+    params,
+    evmRpcUrl,
+    gasMultiplier,
+    nativeAsset
+  }: {
+    network: Network
+    params: SendContractCallTxParams
+    evmRpcUrl: string
+    gasMultiplier: number
+    nativeAsset: { asset: CompatibleAsset; decimal: number }
+  }): TxHashLD => {
+    const ipcParams: IPCLedgerSendTxParams = {
+      chain,
+      network,
+      asset: nativeAsset.asset,
+      feeAsset: undefined,
+      amount: baseAmount(params.valueWei || '0', nativeAsset.decimal),
+      sender: undefined,
+      recipient: params.to,
+      memo: params.data,
+      walletAccount: params.walletAccount,
+      walletIndex: params.walletIndex,
+      feeRate: NaN,
+      feeOption: params.feeOption,
+      feeAmount: undefined,
+      nodeUrl: undefined,
+      hdMode: params.hdMode,
+      apiKey,
+      destinationTag: undefined,
+      evmRpcUrl,
+      gasMultiplier,
+      sendMax: undefined,
+      isMemoEncoded: true,
+      gasLimit: params.gasLimit
+    }
+    const encoded = ipcLedgerSendTxParamsIO.encode(ipcParams)
+
+    return FP.pipe(
+      Rx.from(window.apiHDWallet.sendLedgerTx(encoded)),
+      RxOp.switchMap(
+        FP.flow(
+          E.fold<LedgerError, TxHash, TxHashLD>(
+            ({ msg }) =>
+              Rx.of(
+                RD.failure({
+                  errorId: ErrorId.SEND_LEDGER_TX,
+                  msg: `Sending Ledger ${chainName} contract call failed. (${msg})`
+                })
+              ),
+            (txHash) => Rx.of(RD.success(txHash))
+          )
+        )
+      ),
+      RxOp.startWith(RD.pending)
+    )
+  }
+
+  const sendContractCallTx$ = (params: SendContractCallTxParams): TxHashLD => {
+    if (isVultisigWallet(params.walletType)) return sendVultisigContractCallTx({ params })
+
+    if (isLedgerWallet(params.walletType)) {
+      return FP.pipe(
+        Rx.combineLatest([readOnlyClient$, network$, evmRpc$, gasMultiplier$]),
+        RxOp.take(1),
+        RxOp.switchMap(([oClient, network, rpcUrls, gasMultiplier]) =>
+          FP.pipe(
+            oClient,
+            O.fold(
+              (): TxHashLD =>
+                Rx.of(RD.failure({ errorId: ErrorId.SEND_LEDGER_TX, msg: `${chainName} client not ready` })),
+              (client) =>
+                sendLedgerContractCallTx({
+                  network,
+                  params,
+                  evmRpcUrl: rpcUrls[network],
+                  gasMultiplier,
+                  nativeAsset: client.getAssetInfo()
+                })
+            )
+          )
+        )
+      )
+    }
+
+    return FP.pipe(
+      Rx.combineLatest([client$, gasMultiplier$]),
+      RxOp.take(1),
+      RxOp.switchMap(([oClient, gasMultiplier]) =>
+        FP.pipe(
+          oClient,
+          O.fold(
+            (): TxHashLD =>
+              Rx.of(RD.failure({ errorId: ErrorId.SEND_TX, msg: `${chainName} keystore client not ready` })),
+            (client) => runSendContractCallTx$(client, params, gasMultiplier)
+          )
+        )
+      )
+    )
+  }
 
   const sendTx = (params: SendTxParams) =>
     FP.pipe(
@@ -650,6 +822,7 @@ export const createEvmTransactionService = (
     ...common,
     sendTx,
     sendPoolTx$,
+    sendContractCallTx$,
     approveERC20Token$,
     isApprovedERC20Token$,
     getERC20Allowance$

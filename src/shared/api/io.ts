@@ -131,6 +131,8 @@ export const ipcLedgerSendTxParamsIO = t.intersection([
     sendMax: t.union([t.boolean, t.undefined])
   }),
   t.partial({
+    isMemoEncoded: t.boolean,
+    gasLimit: t.string,
     selectedUtxos: t.array(t.type({ hash: t.string, index: t.number, value: t.number })),
     utxoSelectionPreferences: t.partial({
       minimizeFee: t.boolean,

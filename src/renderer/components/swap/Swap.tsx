@@ -727,9 +727,11 @@ export const Swap = ({
     swapParams: oSwapParams,
     cfSwapParams: oCFSwapParams,
     oneClickSwapParams: oOneClickSwapParams,
+    v3SwapParams: oV3SwapParams,
     submitSwap: submitSwapTx,
     submitCFSwap: submitCFTx,
     submitOneClickSwap: submitOneClickTx,
+    submitV3Swap: submitV3Tx,
     resetSwapState,
     swapStartTime,
     lastTrackedTxHashRef,
@@ -1063,6 +1065,12 @@ export const Swap = ({
     return FP.pipe(
       oQuoteProtocol,
       O.chain((protocol) => {
+        const v3Provider = protocol.v3Meta?.provider?.toUpperCase()
+        // Plain transfer v3 routes (NEAR / THORCHAIN_MEMOLESS) never need an ERC-20 router approval
+        if (v3Provider === 'NEAR' || v3Provider === 'THORCHAIN_MEMOLESS') {
+          return O.none
+        }
+
         const cachedRouter =
           protocol.protocol === 'Thorchain'
             ? FP.pipe(
@@ -1075,8 +1083,25 @@ export const Swap = ({
                   O.chain(({ router }) => router)
                 )
               : O.none
-        // Prefer the router on the quote. Aggregator quotes omit it, so fall back to the cache.
-        const oRouterAddress: O.Option<Address> = protocol.router ? O.some(protocol.router) : cachedRouter
+
+        // Security: never blindly grant unlimited ERC-20 approval to an unverified `/v3/rate` spender.
+        // For THORChain / MAYAChain v3 routes, require consensus router match when both are present;
+        // for any non-vault v3 spender, cap approval to the exact swap amount.
+        let oRouterAddress: O.Option<Address>
+        let cappedAmount: BaseAmount | undefined
+        if (v3Provider === 'THORCHAIN' || v3Provider === 'MAYACHAIN') {
+          if (protocol.v3Meta?.approvalSpender && O.isSome(cachedRouter)) {
+            if (protocol.v3Meta.approvalSpender.toLowerCase() !== cachedRouter.value.toLowerCase()) {
+              return O.none
+            }
+          }
+          oRouterAddress = cachedRouter
+        } else if (protocol.v3Meta?.approvalSpender) {
+          oRouterAddress = O.some(protocol.v3Meta.approvalSpender)
+          cappedAmount = amountToSwap
+        } else {
+          oRouterAddress = protocol.router ? O.some(protocol.router) : cachedRouter
+        }
 
         const oTokenAddress = getEVMTokenAddressForChain(sourceChain, sourceAsset as TokenAsset)
 
@@ -1090,12 +1115,14 @@ export const Swap = ({
             walletAccount,
             walletIndex,
             hdMode,
-            walletType
+            walletType,
+            ...(cappedAmount !== undefined ? { amount: cappedAmount } : {})
           }))
         )
       })
     )
   }, [
+    amountToSwap,
     needApprovement,
     network,
     oPoolAddressMaya,
@@ -1429,9 +1456,11 @@ export const Swap = ({
     oSwapParams,
     oCFSwapParams,
     oOneClickSwapParams,
+    oV3SwapParams,
     submitSwapTx,
     submitCFTx,
     submitOneClickTx,
+    submitV3Tx,
     submitApproveTx,
     validatePassword$,
     validatePasswordForVultisig,

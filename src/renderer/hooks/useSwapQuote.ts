@@ -2,12 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import * as RD from '@devexperts/remote-data-ts'
 import type { Protocol } from '@xchainjs/xchain-aggregator/lib/types'
-import { AnyAsset, BaseAmount, baseAmount, CryptoAmount, isSecuredAsset, isTradeAsset } from '@xchainjs/xchain-util'
+import {
+  AnyAsset,
+  BaseAmount,
+  baseAmount,
+  baseToAsset,
+  CryptoAmount,
+  isSecuredAsset,
+  isTradeAsset
+} from '@xchainjs/xchain-util'
 import BigNumber from 'bignumber.js'
 import { function as FP, option as O } from 'fp-ts'
 import { useObservableState } from 'observable-hooks'
 
-import { ASGARDEX_ADDRESS, getAsgardexThorname } from '../../shared/const'
 import type { ExtendedQuoteSwap } from '../components/swap/Swap.types'
 import { useChainflipContext } from '../contexts/ChainflipContext'
 import { useMayachainQueryContext } from '../contexts/MayachainQueryContext'
@@ -15,6 +22,7 @@ import { useMidgardContext } from '../contexts/MidgardContext'
 import { useMidgardMayaContext } from '../contexts/MidgardMayaContext'
 import { useOneClickContext } from '../contexts/OneClickContext'
 import { useThorchainQueryContext } from '../contexts/ThorchainQueryContext'
+import { useThorchainV3Context } from '../contexts/ThorchainV3Context'
 import { convertBaseAmountDecimal } from '../helpers/assetHelper'
 import { createProtocolErrorMessage, validateProtocolsForAssets } from '../helpers/assetProtocolHelper'
 import { quoteNeedsRouterApproval } from '../helpers/evmApprovalHelper'
@@ -27,6 +35,14 @@ import {
 } from '../helpers/protocolTradingHalt'
 import { dexTradeQuoteToAggregator, thorTradeQuoteToAggregator, tradeQuoteTolerance } from '../helpers/tradeQuote'
 import { getCurrentNetworkState } from '../services/app/service'
+import { getDecimalSync } from '../services/chain/decimal'
+import {
+  assetToV3Identifier,
+  isV3MappedProtocol,
+  isV3QuotableAsset,
+  protocolsToV3Providers,
+  v3RouteToExtendedQuoteSwap
+} from '../services/thorchainV3'
 import { useAggregator } from '../store/aggregator/hooks'
 import { useThorchainMimirHalt } from './useMimirHalt'
 import { useMayachainMimirHalt } from './useMimirHaltMaya'
@@ -85,6 +101,7 @@ export const useSwapQuote = ({
   const network = getCurrentNetworkState()
   const { mayachainQuery } = useMayachainQueryContext()
   const { thorchainQuery } = useThorchainQueryContext()
+  const { client: thorchainV3Client, isV3Enabled } = useThorchainV3Context()
   const { isOneClickSupportedAsset } = useOneClickContext()
   const { isChainflipSupportedAssetSync } = useChainflipContext()
   // Halts proven by mimir (also while the block height is unknown), no synthetic "unknown" flags
@@ -269,9 +286,111 @@ export const useSwapQuote = ({
           destinationAddress: quoteOnly || !destinationAddress ? undefined : destinationAddress,
           streamingInterval: streaming.interval,
           streamingQuantity: streaming.quantity,
-          ...tradeQuoteTolerance(slipTolerance),
-          affiliateAddress: sourceWalletAddress === ASGARDEX_ADDRESS ? undefined : getAsgardexThorname(network),
-          affiliateBps: 0
+          ...tradeQuoteTolerance(slipTolerance)
+        }
+
+        const fetchDirectQuotes = async (targetProtocols: Protocol[] = quotableProtocols): Promise<ExtendedQuoteSwap[]> => {
+          if (targetProtocols.length === 0) return []
+          return (await estimateSwap({ ...swapParams, enableBoost: isBoostEnabled }, applyBps, targetProtocols)).map(
+            (quote) =>
+              ({
+                ...quote,
+                isBoostQuote: quote.protocol === 'Chainflip' && isBoostEnabled
+              }) as ExtendedQuoteSwap
+          )
+        }
+
+        const fetchV3QuotesOrFallback = async (): Promise<ExtendedQuoteSwap[]> => {
+          if (!isV3Enabled(network) || !isV3QuotableAsset(sourceAsset) || !isV3QuotableAsset(targetAsset)) {
+            return fetchDirectQuotes(quotableProtocols)
+          }
+          const sellAssetId = assetToV3Identifier(sourceAsset)
+          const buyAssetId = assetToV3Identifier(targetAsset)
+          const v3HandledProtocols = quotableProtocols.filter(isV3MappedProtocol)
+          const directOnlyProtocols = quotableProtocols.filter((p) => !isV3MappedProtocol(p))
+          const v3Providers = protocolsToV3Providers(v3HandledProtocols)
+          if (!sellAssetId || !buyAssetId || v3Providers.length === 0) {
+            return fetchDirectQuotes(quotableProtocols)
+          }
+
+          const sellAmountDecimalStr = baseToAsset(amountInteger).amount().toFixed()
+          const directPromise: Promise<ExtendedQuoteSwap[]> =
+            directOnlyProtocols.length > 0
+              ? fetchDirectQuotes(directOnlyProtocols).catch((err) => {
+                  logger.warn('Direct quote failed for non-v3 protocols', {
+                    protocols: directOnlyProtocols,
+                    error: err instanceof Error ? err.message : String(err)
+                  })
+                  return []
+                })
+              : Promise.resolve([])
+
+          const v3Promise: Promise<ExtendedQuoteSwap[]> = (async () => {
+            try {
+              const rateResponse = await thorchainV3Client.rate({
+                sellAsset: sellAssetId,
+                buyAsset: buyAssetId,
+                sellAmount: sellAmountDecimalStr,
+                slippage: slipTolerance,
+                providers: v3Providers,
+                streamingInterval: streaming.enabled ? streaming.interval : 1,
+                streamingQuantity: streaming.enabled ? streaming.quantity : 1
+              })
+
+              const targetDecimal = getDecimalSync(targetAsset)
+              const adapted: ExtendedQuoteSwap[] = []
+              for (const route of rateResponse.routes ?? []) {
+                const quote = v3RouteToExtendedQuoteSwap({
+                  route,
+                  sourceAsset,
+                  targetAsset,
+                  targetDecimal,
+                  sellAmountDecimalStr,
+                  slippage: slipTolerance,
+                  streamingInterval: streaming.enabled ? streaming.interval : 1,
+                  streamingQuantity: streaming.enabled ? streaming.quantity : 1,
+                  sessionId: thorchainV3Client.sessionId,
+                  network
+                })
+                if (quote && v3HandledProtocols.includes(quote.protocol)) {
+                  adapted.push(quote)
+                }
+              }
+
+              // Deduplicate per Protocol keeping the highest expected output so SwapRoute never hides siblings
+              const bestByProtocol = new Map<Protocol, ExtendedQuoteSwap>()
+              for (const q of adapted) {
+                const prev = bestByProtocol.get(q.protocol)
+                if (!prev || q.expectedAmount.assetAmount.amount().gt(prev.expectedAmount.assetAmount.amount())) {
+                  bestByProtocol.set(q.protocol, q)
+                }
+              }
+              const deduped = Array.from(bestByProtocol.values())
+
+              if (deduped.length > 0) {
+                logger.info(
+                  `THORChain Swap API v3 returned ${deduped.length} route(s)`,
+                  deduped.map((q) => q.v3Meta?.provider ?? q.protocol)
+                )
+                return deduped
+              }
+
+              logger.warn('THORChain Swap API v3 returned 0 routes; falling back to direct zero-affiliate aggregator', {
+                sellAssetId,
+                buyAssetId,
+                providerErrors: rateResponse.providerErrors
+              })
+              return fetchDirectQuotes(v3HandledProtocols)
+            } catch (v3Err) {
+              logger.warn('THORChain Swap API v3 /rate failed; falling back to direct zero-affiliate aggregator', {
+                error: v3Err instanceof Error ? v3Err.message : String(v3Err)
+              })
+              return fetchDirectQuotes(v3HandledProtocols)
+            }
+          })()
+
+          const [v3Quotes, directOnlyQuotes] = await Promise.all([v3Promise, directPromise])
+          return [...v3Quotes, ...directOnlyQuotes]
         }
 
         const allQuotes: ExtendedQuoteSwap[] =
@@ -279,13 +398,7 @@ export const useSwapQuote = ({
             ? [dexTradeQuoteToAggregator(await mayachainQuery.quoteSwap(tradeQuoteParams))]
             : dexTradeProtocol === 'Thorchain'
               ? [thorTradeQuoteToAggregator(await thorchainQuery.quoteSwap(tradeQuoteParams))]
-              : (await estimateSwap({ ...swapParams, enableBoost: isBoostEnabled }, applyBps, quotableProtocols)).map(
-                  (quote) =>
-                    ({
-                      ...quote,
-                      isBoostQuote: quote.protocol === 'Chainflip' && isBoostEnabled
-                    }) as ExtendedQuoteSwap
-                )
+              : await fetchV3QuotesOrFallback()
 
         // Discard stale response if a newer request was fired
         if (currentRequestId !== requestIdRef.current) return
@@ -376,6 +489,9 @@ export const useSwapQuote = ({
       isChainflipSupportedAssetSync,
       mayachainQuery,
       thorchainQuery,
+      thorchainV3Client,
+      isV3Enabled,
+      streaming.enabled,
       network
     ]
   )

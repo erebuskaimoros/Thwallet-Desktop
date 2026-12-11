@@ -14,6 +14,7 @@ import {
   swap$,
   swapCF$,
   swapOneClick$,
+  swapV3$,
   poolDeposit$,
   symDeposit$,
   symWithdraw$,
@@ -42,6 +43,7 @@ type ChainContextValue = {
   swap$: typeof swap$
   swapCF$: typeof swapCF$
   swapOneClick$: typeof swapOneClick$
+  swapV3$: typeof swapV3$
   poolDeposit$: typeof poolDeposit$
   symDeposit$: typeof symDeposit$
   symWithdraw$: typeof symWithdraw$
@@ -70,6 +72,7 @@ const initialContext: ChainContextValue = {
   swap$,
   swapCF$,
   swapOneClick$,
+  swapV3$,
   poolDeposit$,
   symDeposit$,
   symWithdraw$,

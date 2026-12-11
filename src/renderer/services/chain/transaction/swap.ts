@@ -1,6 +1,7 @@
 import * as RD from '@devexperts/remote-data-ts'
 
-import { isSecuredAsset, isSynthAsset, isTradeAsset } from '@xchainjs/xchain-util'
+import { baseAmount, isSecuredAsset, isSynthAsset, isTradeAsset } from '@xchainjs/xchain-util'
+import { option as O } from 'fp-ts'
 import * as Rx from 'rxjs'
 import * as RxOp from 'rxjs/operators'
 
@@ -12,7 +13,9 @@ import { logger } from '../../../helpers/logger'
 import { liveData } from '../../../helpers/rx/liveData'
 import { service as mayaMidgardService } from '../../midgard/mayaMidgard/service'
 import { service as midgardService } from '../../midgard/thorMidgard/service'
+import type { PoolAddress } from '../../midgard/midgardTypes'
 import { getTxStatus$ } from '../../thorchain'
+import { ErrorId } from '../../wallet/types'
 import { ChainTxFeeOption } from '../const'
 import {
   OneClickRegisterDeposit,
@@ -21,9 +24,11 @@ import {
   StreamingTxState$,
   SwapCFTxState$,
   SwapTxParams,
-  SwapTxState$
+  SwapTxState$,
+  SwapV3TxParams,
+  V3RegisterSigned
 } from '../types'
-import { sendPoolTx$, sendTx$ } from './common'
+import { sendEvmContractCallTx$, sendPoolTx$, sendTx$ } from './common'
 
 const { pools: midgardPoolsService, validateNode$ } = midgardService
 const { pools: mayaMidgardPoolsService, validateNode$: mayaValidateNode$ } = mayaMidgardService
@@ -203,6 +208,170 @@ export const swapOneClick$ = (
       )
     }),
     RxOp.catchError((error) => Rx.of({ swapTx: RD.failure(error) }))
+  )
+}
+
+/**
+ * Executes a pre-validated THORChain Swap API v3 committed route:
+ * - `thorchain_deposit` → `sendPoolTx$` (THOR/Maya MsgDeposit, EVM router depositWithExpiry, or L1 inbound send)
+ * - `transfer` → `sendTx$` (deposit-address / memoless / XRP destination-tag transfer)
+ * - `signed_transaction` (`evm`) → `sendEvmContractCallTx$` (raw EVM calldata across Keystore/Ledger/Vultisig)
+ *
+ * After broadcast succeeds, fires optional `registerSigned(txHash, uuid)` without ever
+ * discarding the broadcast tx hash if reporting fails.
+ */
+export const swapV3$ = (
+  {
+    validated,
+    uuid,
+    asset,
+    amount,
+    walletType,
+    sender,
+    walletAccount,
+    walletIndex,
+    hdMode,
+    protocol,
+    sendMax
+  }: SwapV3TxParams,
+  registerSigned?: V3RegisterSigned
+): SwapCFTxState$ => {
+  const dispatch$ = (): ReturnType<typeof sendTx$> => {
+    const { method, execution, effectiveSellAmountBase, destinationTag, router: validatedRouter, valueWei, gasLimit } =
+      validated
+
+    if (method === 'thorchain_deposit') {
+      // Never allow server-supplied execution.protocol to override the user-selected protocol
+      const router = validatedRouter ? O.some(validatedRouter) : O.none
+      const recipient = execution.inboundAddress?.trim() ?? ''
+      const memo = execution.memo?.trim() ?? ''
+      const { chain } = getAssetChain(asset, protocol)
+
+      const isSettlementNativeDeposit =
+        protocol === THORChain
+          ? isRuneNativeAsset(asset) || isSynthAsset(asset) || isTradeAsset(asset) || isSecuredAsset(asset)
+          : isCacaoAsset(asset) || isSynthAsset(asset) || isTradeAsset(asset)
+
+      // Verify live consensus vault & router via THORNode/MAYANode `/inbound_addresses`
+      // (identical to direct `swap$`), blocking any compromised v3 API vault/router hijack.
+      const committedPoolAddress: PoolAddress = {
+        protocol,
+        chain,
+        address: recipient,
+        router,
+        halted: false
+      }
+      const consensusValidation$ = isSettlementNativeDeposit
+        ? protocol === THORChain
+          ? validateNode$()
+          : mayaValidateNode$()
+        : protocol === THORChain
+          ? midgardPoolsService.validatePool$(committedPoolAddress, chain)
+          : mayaMidgardPoolsService.validatePool$(committedPoolAddress, chain)
+
+      return consensusValidation$.pipe(
+        liveData.chain((_) =>
+          sendPoolTx$({
+            walletType,
+            router,
+            asset,
+            recipient,
+            amount,
+            memo,
+            feeOption: ChainTxFeeOption.SWAP,
+            sender,
+            walletAccount,
+            walletIndex,
+            hdMode,
+            protocol,
+            sendMax
+          })
+        )
+      )
+    }
+
+    if (method === 'transfer') {
+      const depositAddress = execution.depositAddress?.trim() ?? ''
+      const memo = execution.attachment?.type === 'text' ? execution.attachment.value : ''
+      // Use exact BigNumber-scaled integer base units (avoids IEEE-754 Math.pow precision loss on 24dp NEAR)
+      const transferAmount = baseAmount(effectiveSellAmountBase, amount.decimal)
+
+      return sendTx$({
+        walletType,
+        asset,
+        recipient: depositAddress,
+        amount: transferAmount,
+        memo,
+        feeOption: ChainTxFeeOption.SWAP,
+        sender,
+        walletAccount,
+        walletIndex,
+        hdMode,
+        allowOwnerOffCurve: true,
+        destinationTag,
+        sendMax
+      })
+    }
+
+    if (method === 'signed_transaction') {
+      const primaryTx = execution.transactions?.[0]
+      if (!primaryTx || primaryTx.kind !== 'evm' || !primaryTx.to || valueWei === undefined) {
+        return Rx.of(
+          RD.failure({
+            errorId: ErrorId.SEND_TX,
+            msg: `Unsupported v3 signed_transaction payload for ${asset.chain}`
+          })
+        )
+      }
+
+      return sendEvmContractCallTx$(asset.chain, {
+        to: primaryTx.to.trim(),
+        data: primaryTx.data?.trim() || '0x',
+        valueWei,
+        gasLimit,
+        feeOption: ChainTxFeeOption.SWAP,
+        walletAccount,
+        walletIndex,
+        hdMode,
+        walletType
+      })
+    }
+
+    return Rx.of(
+      RD.failure({
+        errorId: ErrorId.SEND_TX,
+        msg: `Unsupported v3 execution method: ${method}`
+      })
+    )
+  }
+
+  return Rx.of(RD.pending).pipe(
+    RxOp.switchMap(() => dispatch$()),
+    RxOp.switchMap((txHashRD) => {
+      if (!RD.isSuccess(txHashRD) || !uuid || !registerSigned) {
+        return Rx.of({ swapTx: txHashRD })
+      }
+      const txHash = txHashRD.value
+      return Rx.from(registerSigned(txHash, uuid)).pipe(
+        RxOp.map(() => ({ swapTx: txHashRD })),
+        RxOp.catchError((err) => {
+          logger.warn('THORChain v3 /signed notification failed; tx is already broadcast', {
+            txHash,
+            uuid,
+            error: err instanceof Error ? err.message : String(err)
+          })
+          return Rx.of({ swapTx: txHashRD })
+        })
+      )
+    }),
+    RxOp.catchError((error) =>
+      Rx.of({
+        swapTx: RD.failure({
+          errorId: ErrorId.SEND_TX,
+          msg: error instanceof Error ? error.message : String(error)
+        })
+      })
+    )
   )
 }
 

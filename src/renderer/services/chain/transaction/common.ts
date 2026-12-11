@@ -56,6 +56,7 @@ import { utxoFeeRate$ } from '../fees/nodeapi'
 import * as BTC from '../lazyBitcoin'
 import * as DASH from '../lazyDash'
 import * as ZEC from '../lazyZcash'
+import { SendContractCallTxParams } from '../../evm/types'
 import { SendPoolTxParams, SendTxParams } from '../types'
 
 // shared error mapper for UTXO fee-rate resolution
@@ -511,6 +512,23 @@ export const sendPoolTx$ = ({
       return txFailure$(`${chain} is not supported for 'sendPoolTx$'`)
   }
 }
+export const sendEvmContractCallTx$ = (chain: Chain, params: SendContractCallTxParams): TxHashLD => {
+  switch (chain) {
+    case ETHChain:
+      return ETH.sendContractCallTx$(params)
+    case BSCChain:
+      return BSC.sendContractCallTx$(params)
+    case AVAXChain:
+      return AVAX.sendContractCallTx$(params)
+    case ARBChain:
+      return ARB.sendContractCallTx$(params)
+    case BASEChain:
+      return BASE.sendContractCallTx$(params)
+    default:
+      return txFailure$(`${chain} is not supported for 'sendEvmContractCallTx$'`)
+  }
+}
+
 export const txStatusByChain$: (params: { txHash: TxHash; chain: Chain }) => TxLD = ({ txHash, chain }) => {
   if (!isSupportedChain(chain)) {
     return Rx.of(

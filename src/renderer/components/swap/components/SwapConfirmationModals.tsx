@@ -9,6 +9,7 @@ import { chainToString } from '../../../../shared/utils/chain'
 import { WalletType } from '../../../../shared/wallet/types'
 import { isEvmChainToken } from '../../../helpers/evmHelper'
 import { logger } from '../../../helpers/logger'
+import type { V3SwapExecutionParams } from '../../../hooks/useSwapExecution'
 import { SwapTxParams, SwapTxState, SendTxParams } from '../../../services/chain/types'
 import { VaultType, ValidatePasswordHandler, TxHashRD } from '../../../services/wallet/types'
 import {
@@ -27,16 +28,18 @@ type SwapConfirmationModalsProps = {
   sourceChain: Chain
   sourceWalletType: WalletType
   network: Network
-  // Swap/CF/OneClick params (for determining which submit to call). At most one is Some
+  // Swap/CF/OneClick/V3 params (for determining which submit to call). At most one is Some
   // for any given selected quote because each builder gates on protocol upstream.
   oSwapParams: O.Option<SwapTxParams>
   oCFSwapParams: O.Option<SendTxParams>
   oOneClickSwapParams: O.Option<SendTxParams>
+  oV3SwapParams?: O.Option<V3SwapExecutionParams>
   // Submit actions
   submitSwapTx: () => void
   /** May open a Chainflip deposit channel before broadcasting (aggregator 3.0+). */
   submitCFTx: () => void | Promise<void>
   submitOneClickTx: () => void
+  submitV3Tx?: () => void | Promise<void>
   submitApproveTx: () => void
   // Password validation
   validatePassword$: ValidatePasswordHandler
@@ -77,9 +80,11 @@ export const useSwapConfirmationModals = ({
   oSwapParams,
   oCFSwapParams,
   oOneClickSwapParams,
+  oV3SwapParams = O.none,
   submitSwapTx,
   submitCFTx,
   submitOneClickTx,
+  submitV3Tx,
   submitApproveTx,
   validatePassword$,
   validatePasswordForVultisig,
@@ -148,6 +153,8 @@ export const useSwapConfirmationModals = ({
             await submitCFTx()
           } else if (mode === ModalState.Swap && O.isSome(oOneClickSwapParams)) {
             submitOneClickTx()
+          } else if (mode === ModalState.Swap && O.isSome(oV3SwapParams) && submitV3Tx) {
+            await submitV3Tx()
           } else if (mode === ModalState.Approve) {
             submitApproveTx()
           }
@@ -174,11 +181,13 @@ export const useSwapConfirmationModals = ({
   }, [
     oCFSwapParams,
     oOneClickSwapParams,
+    oV3SwapParams,
     oSwapParams,
     showPasswordModal,
     submitApproveTx,
     submitCFTx,
     submitOneClickTx,
+    submitV3Tx,
     dismissSwap,
     submitSwapTx,
     swapDescription,
@@ -204,6 +213,8 @@ export const useSwapConfirmationModals = ({
             await submitCFTx()
           } else if (mode === ModalState.Swap && O.isSome(oOneClickSwapParams)) {
             submitOneClickTx()
+          } else if (mode === ModalState.Swap && O.isSome(oV3SwapParams) && submitV3Tx) {
+            await submitV3Tx()
           } else if (mode === ModalState.Approve) {
             submitApproveTx()
           }
@@ -250,9 +261,11 @@ export const useSwapConfirmationModals = ({
     oSwapParams,
     oCFSwapParams,
     oOneClickSwapParams,
+    oV3SwapParams,
     submitSwapTx,
     submitCFTx,
     submitOneClickTx,
+    submitV3Tx,
     dismissSwap,
     submitApproveTx,
     swapDescription,
@@ -273,6 +286,7 @@ export const useSwapConfirmationModals = ({
           if (O.isSome(oSwapParams)) submitSwapTx()
           else if (O.isSome(oCFSwapParams)) await submitCFTx()
           else if (O.isSome(oOneClickSwapParams)) submitOneClickTx()
+          else if (O.isSome(oV3SwapParams) && submitV3Tx) await submitV3Tx()
         } else if (mode === ModalState.Approve) {
           submitApproveTx()
         }
@@ -286,9 +300,11 @@ export const useSwapConfirmationModals = ({
     oSwapParams,
     oCFSwapParams,
     oOneClickSwapParams,
+    oV3SwapParams,
     submitSwapTx,
     submitCFTx,
     submitOneClickTx,
+    submitV3Tx,
     submitApproveTx
   ])
 

@@ -30,7 +30,7 @@ import { ApiError, ErrorId, TxHashLD } from '../wallet/types'
 import { DEPOSIT_EXPIRATION_OFFSET } from './const'
 
 const logger = createScopedLogger('Vultisig')
-import { ApproveParams, Client$, SendPoolTxParams, SendTxParams } from './types'
+import { ApproveParams, Client$, SendContractCallTxParams, SendPoolTxParams, SendTxParams } from './types'
 
 /**
  * Creates a Vultisig send handler for EVM chains
@@ -306,6 +306,77 @@ export const createVultisigEvmApprove = (
                     RD.failure({
                       errorId: ErrorId.APPROVE_TX,
                       msg: `Vultisig ${chainName} approve failed: ${errorMsg}`
+                    })
+                  )
+                }),
+                RxOp.startWith(RD.pending)
+              )
+            }
+          )
+        )
+      )
+    )
+  }
+}
+
+/**
+ * Creates a Vultisig raw-calldata contract call handler for EVM chains
+ * (used by THORChain Swap API v3 `signed_transaction` EVM routes).
+ */
+export const createVultisigEvmContractCallTx = (
+  client$: Client$,
+  chainName: string
+): (({ params }: { params: SendContractCallTxParams }) => TxHashLD) => {
+  return ({ params }: { params: SendContractCallTxParams }): TxHashLD => {
+    const vaultId = appWalletService.getActiveVaultId()
+    if (!vaultId) {
+      logger.error(`${chainName} contract call tx failed: no active vault`)
+      return Rx.of(RD.failure({ errorId: ErrorId.SEND_TX, msg: 'No active Vultisig vault' }))
+    }
+
+    return FP.pipe(
+      client$,
+      RxOp.take(1),
+      RxOp.switchMap((oClient) =>
+        FP.pipe(
+          oClient,
+          O.fold(
+            (): TxHashLD => Rx.of(RD.failure({ errorId: ErrorId.SEND_TX, msg: `${chainName} client not ready` })),
+            (client): TxHashLD => {
+              const nativeAsset = client.getAssetInfo()
+              const txParams: SendTransactionParams = {
+                vaultId,
+                chain: chainName,
+                receiver: params.to,
+                amount: params.valueWei || '0',
+                memo: params.data, // 0x-prefixed calldata → SDK puts in tx data field
+                decimals: nativeAsset.decimal,
+                ticker: nativeAsset.asset.ticker
+              }
+
+              logger.info(`${chainName} contract call tx via Vultisig SDK pipeline`, {
+                to: params.to,
+                valueWei: params.valueWei || '0',
+                calldataLength: params.data.length,
+                vaultId
+              })
+
+              return Rx.from(window.apiMpc.sendTransaction(txParams)).pipe(
+                RxOp.map(({ txHash }) => {
+                  logger.info(`${chainName} contract call tx success`, { txHash })
+                  return RD.success(txHash)
+                }),
+                RxOp.catchError((error) => {
+                  const errorMsg = error?.message ?? error.toString()
+                  if (errorMsg.includes('Signing cancelled')) {
+                    logger.info(`${chainName} contract call tx cancelled by user`)
+                    return Rx.of(RD.initial)
+                  }
+                  logger.error(`${chainName} contract call tx failed`, { error: errorMsg })
+                  return Rx.of(
+                    RD.failure({
+                      errorId: ErrorId.SEND_TX,
+                      msg: `Vultisig ${chainName} contract call failed: ${errorMsg}`
                     })
                   )
                 }),

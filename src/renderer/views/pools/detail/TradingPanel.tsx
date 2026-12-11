@@ -22,7 +22,6 @@ import { useNavigate } from 'react-router-dom'
 import * as Rx from 'rxjs'
 import * as RxOp from 'rxjs/operators'
 
-import { ASGARDEX_AFFILIATE_FEE_MIN } from '../../../../shared/const'
 import { AssetRuneNative, AssetCacao, MAYAChain, THORChain } from '../../../../shared/utils/chainIds'
 import { isVultisigWallet } from '../../../../shared/utils/guard'
 import { WalletType } from '../../../../shared/wallet/types'
@@ -741,36 +740,19 @@ export const TradingPanel = ({
     amountToSwap
   })
 
-  // Simple affiliate fee check: use pool's USD price directly.
-  // If useSwapFees resolved it, use that. Otherwise compute from pool detail price.
-  // This avoids the fragile PoolHelper chain that can return O.none forever.
-  //
-  // We derive a stable primitive ('none' | 'true' | 'false') to avoid re-render loops
-  // caused by O.some() creating new object references.
-  const affiliateBpsValue: 'none' | 'true' | 'false' = useMemo(() => {
-    if (O.isSome(rawAffiliateBps)) return rawAffiliateBps.value ? 'true' : 'false'
+  // Zero-affiliate policy: never request affiliate bps.
+  const affiliateBpsValue: 'none' | 'false' = useMemo(() => {
+    if (O.isSome(rawAffiliateBps)) return 'false'
 
     const numAmount = parseFloat(amountStr)
     if (!numAmount || numAmount <= 0) return 'none'
 
-    // Try THORChain pool first, then MAYAChain pool
-    const usdPrice = FP.pipe(
-      getPoolDetail(poolDetailsThor, safeSourceAsset),
-      O.alt(() => getPoolDetailMaya(poolDetailsMaya, safeSourceAsset)),
-      O.chain((detail) => O.fromNullable(detail.assetPriceUSD)),
-      O.map(Number),
-      O.getOrElse(() => 0)
-    )
-
-    if (usdPrice === 0) return 'false'
-
-    const swapUsdValue = numAmount * usdPrice
-    return swapUsdValue >= ASGARDEX_AFFILIATE_FEE_MIN ? 'true' : 'false'
-  }, [rawAffiliateBps, amountStr, poolDetailsThor, poolDetailsMaya, safeSourceAsset])
+    return 'false'
+  }, [rawAffiliateBps, amountStr])
 
   // Stable Option reference — only changes when the primitive changes
   const affiliateBps: O.Option<boolean> = useMemo(
-    () => (affiliateBpsValue === 'none' ? O.none : O.some(affiliateBpsValue === 'true')),
+    () => (affiliateBpsValue === 'none' ? O.none : O.some(false)),
     [affiliateBpsValue]
   )
 
@@ -869,9 +851,11 @@ export const TradingPanel = ({
     swapParams: oSwapParams,
     cfSwapParams: oCFSwapParams,
     oneClickSwapParams: oOneClickSwapParams,
+    v3SwapParams: oV3SwapParams,
     submitSwap: submitSwapTx,
     submitCFSwap: submitCFTx,
     submitOneClickSwap: submitOneClickTx,
+    submitV3Swap: submitV3Tx,
     resetSwapState,
     swapStartTime,
     lastTrackedTxHashRef,
@@ -905,7 +889,66 @@ export const TradingPanel = ({
     return FP.pipe(
       selectedQuote,
       O.chain((quote) => {
+        const v3Provider = quote.v3Meta?.provider?.toUpperCase()
+        // Transfer routes (Chainflip, OneClick / NEAR, THORCHAIN_MEMOLESS) do not require router approval
+        if (
+          quote.protocol === 'Chainflip' ||
+          quote.protocol === 'OneClick' ||
+          v3Provider === 'NEAR' ||
+          v3Provider === 'THORCHAIN_MEMOLESS'
+        ) {
+          return O.none
+        }
+
         const oPoolAddr = quote.protocol === 'Mayachain' ? poolAddressMaya : poolAddressThor
+        if (v3Provider === 'THORCHAIN' || v3Provider === 'MAYACHAIN') {
+          return FP.pipe(
+            oPoolAddr,
+            O.chain((poolAddr) =>
+              FP.pipe(
+                poolAddr.router,
+                O.chain((consensusRouter) => {
+                  if (
+                    quote.v3Meta?.approvalSpender &&
+                    quote.v3Meta.approvalSpender.toLowerCase() !== consensusRouter.toLowerCase()
+                  ) {
+                    return O.none
+                  }
+                  return O.some({
+                    network,
+                    contractAddress: sourceAsset.symbol.split('-')[1] ?? '',
+                    spenderAddress: consensusRouter,
+                    fromAddress: FP.pipe(
+                      oSourceWalletAddress,
+                      O.getOrElse(() => '')
+                    ),
+                    walletType: sourceWalletType,
+                    walletAccount: 0,
+                    walletIndex: 0,
+                    hdMode: 'default' as const
+                  })
+                })
+              )
+            )
+          )
+        }
+
+        if (quote.v3Meta?.approvalSpender) {
+          return O.some({
+            network,
+            contractAddress: sourceAsset.symbol.split('-')[1] ?? '',
+            spenderAddress: quote.v3Meta.approvalSpender,
+            fromAddress: FP.pipe(
+              oSourceWalletAddress,
+              O.getOrElse(() => '')
+            ),
+            walletType: sourceWalletType,
+            walletAccount: 0,
+            walletIndex: 0,
+            hdMode: 'default' as const,
+            amount: amountToSwap
+          })
+        }
         return FP.pipe(
           oPoolAddr,
           O.chain((poolAddr) => {
@@ -933,6 +976,7 @@ export const TradingPanel = ({
       })
     )
   }, [
+    amountToSwap,
     needsApproval,
     sourceAsset,
     selectedQuote,
@@ -1021,9 +1065,11 @@ export const TradingPanel = ({
       oSwapParams,
       oCFSwapParams,
       oOneClickSwapParams,
+      oV3SwapParams,
       submitSwapTx,
       submitCFTx,
       submitOneClickTx,
+      submitV3Tx,
       submitApproveTx,
       validatePassword$,
       validatePasswordForVultisig,

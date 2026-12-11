@@ -31,6 +31,20 @@ export type SendPoolTxParams = SendTxParams & {
   router: O.Option<Address>
 }
 
+export type SendContractCallTxParams = {
+  to: Address
+  data: string
+  /** Native EVM value in wei (base-10 integer string, e.g. '0' for ERC-20 calls). */
+  valueWei: string
+  /** Optional gas limit integer string from swap provider. */
+  gasLimit?: string
+  feeOption: FeeOption
+  walletAccount: number
+  walletIndex: number
+  hdMode: HDMode
+  walletType: WalletType
+}
+
 /**
  * EVM transfer params
  */
@@ -78,6 +92,7 @@ export type AllowanceLD = LiveData<ApiError, BaseAmount>
 
 export type TransactionService = {
   sendPoolTx$: (params: SendPoolTxParams) => TxHashLD
+  sendContractCallTx$: (params: SendContractCallTxParams) => TxHashLD
   approveERC20Token$: (params: ApproveParams) => TxHashLD
   isApprovedERC20Token$: (params: IsApproveParams) => LiveData<ApiError, boolean>
   getERC20Allowance$: (params: AllowanceParams) => AllowanceLD

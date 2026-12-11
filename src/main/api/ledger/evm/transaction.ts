@@ -42,7 +42,9 @@ export const evmSend = async ({
   evmHDMode,
   apiKey,
   evmRpcUrl,
-  gasMultiplier = 1
+  gasMultiplier = 1,
+  isMemoEncoded,
+  gasLimit
 }: {
   config: LedgerEvmChainConfig
   asset: AnyAsset
@@ -58,6 +60,8 @@ export const evmSend = async ({
   apiKey?: string
   evmRpcUrl?: string
   gasMultiplier?: GasMultiplier
+  isMemoEncoded?: boolean
+  gasLimit?: string
 }): Promise<E.Either<LedgerError, TxHash>> => {
   try {
     const provider = resolveEvmProvider(config, network, evmRpcUrl)
@@ -79,6 +83,31 @@ export const evmSend = async ({
     const latestBlock = await provider.getBlock('latest')
     // maxFee is set here, not by xchain — it skips it when baseFee is 0 (BSC).
     const transferFees = evmTransferFees(gasPrices, feeOption, latestBlock?.baseFeePerGas)
+
+    // Raw pre-encoded calldata contract calls (e.g. THORChain Swap API v3 EVM routes)
+    if (isMemoEncoded) {
+      const nativeAsset = ledgerClient.getAssetInfo()
+      const parsedGasLimit = gasLimit && /^\d+$/.test(gasLimit.trim()) ? new BigNumber(gasLimit.trim()) : undefined
+      const txHash = await ledgerClient.transfer({
+        walletIndex,
+        asset: nativeAsset.asset,
+        recipient,
+        amount,
+        memo,
+        isMemoEncoded: true,
+        ...(parsedGasLimit && parsedGasLimit.gt(0)
+          ? { gasLimit: parsedGasLimit }
+          : { gasLimit: new BigNumber(config.depositGasLimit) }),
+        ...transferFees
+      })
+      if (!txHash) {
+        return E.left({
+          errorId: LedgerErrorId.INVALID_RESPONSE,
+          msg: `Could not get transaction hash to send ${asset.symbol} contract call`
+        })
+      }
+      return E.right(txHash)
+    }
 
     // xchain-evm 2.1.3 rejects a memo on an ERC-20 transfer. Native sends still carry one.
     const txHash = await ledgerClient.transfer({

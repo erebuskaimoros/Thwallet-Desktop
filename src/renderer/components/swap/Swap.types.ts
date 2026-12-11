@@ -13,6 +13,7 @@ import { ApproveFeeHandler, ApproveParams, IsApproveParams, LoadApproveFeeHandle
 import { PoolDetails as PoolDetailsMaya } from '../../services/midgard/mayaMidgard/types'
 import { PoolAddress, PoolDetails, PoolsDataMap } from '../../services/midgard/midgardTypes'
 import { TransactionTrackingService } from '../../services/thorchain/transactionTracking'
+import type { V3QuoteMeta } from '../../services/thorchainV3/types'
 import { ApiError, KeystoreState, TxHashLD, ValidatePasswordHandler, BalancesState } from '../../services/wallet/types'
 import { AssetWithDecimal, SlipTolerance } from '../../types/asgardex'
 
@@ -35,6 +36,8 @@ export type ExtendedQuoteSwap = QuoteSwap & {
   isBoostQuote?: boolean
   /** THOR/Maya router from the quote. Absent on aggregator quotes, which drop it. */
   router?: string
+  /** Metadata attached when this quote came from THORChain Swap API v3 (`/v3/rate`). */
+  v3Meta?: V3QuoteMeta
 }
 
 export type SwapProps = {

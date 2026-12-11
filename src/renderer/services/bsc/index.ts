@@ -55,6 +55,7 @@ const {
   sendTx,
   txRD$,
   sendPoolTx$,
+  sendContractCallTx$,
   approveERC20Token$,
   isApprovedERC20Token$,
   getERC20Allowance$
@@ -85,6 +86,7 @@ export {
   reloadFees,
   fees$,
   sendPoolTx$,
+  sendContractCallTx$,
   poolInTxFees$,
   approveFee$,
   reloadApproveFee,
