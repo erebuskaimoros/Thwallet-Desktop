@@ -160,17 +160,59 @@ export const protocolsToV3Providers = (protocols: readonly Protocol[]): string[]
 }
 
 /**
+ * Exact set of THORChain Swap API v3 providers supported and audited for execution
+ * in Thwallet Desktop. Any provider outside this allowlist must be rejected fail-closed.
+ */
+export const SUPPORTED_V3_PROVIDERS: ReadonlySet<string> = new Set([
+  'THORCHAIN',
+  'THORCHAIN_MEMOLESS',
+  'MAYACHAIN',
+  'NEAR'
+])
+
+/**
+ * Compares a server-returned v3 asset identifier against a locally computed canonical
+ * identifier (`assetToV3Identifier`). Case-insensitive for chain/ticker and EVM hex
+ * contract addresses; exact-case for Base58 contracts (Solana SPL / TRON TRC-20).
+ */
+export const v3AssetIdentifiersMatch = (returned: string, expected: string, chain: Chain): boolean => {
+  const left = returned.trim()
+  const right = expected.trim()
+  if (!left || !right) return false
+  if (isV3EvmChain(chain)) {
+    return left.toLowerCase() === right.toLowerCase()
+  }
+  const splitAsset = (id: string) => {
+    const dot = id.indexOf('.')
+    if (dot <= 0) return null
+    const chainPart = id.slice(0, dot).toUpperCase()
+    const rest = id.slice(dot + 1)
+    const dash = rest.indexOf('-')
+    if (dash < 0) return { chainPart, ticker: rest.toUpperCase(), contract: '' }
+    return { chainPart, ticker: rest.slice(0, dash).toUpperCase(), contract: rest.slice(dash + 1) }
+  }
+  const l = splitAsset(left)
+  const r = splitAsset(right)
+  if (!l || !r) return false
+  if (l.chainPart !== r.chainPart || l.ticker !== r.ticker) return false
+  // Preserve Base58 case sensitivity for non-EVM token contracts (e.g. SOL / TRON)
+  return l.contract === r.contract
+}
+
+/**
  * Maps a THORChain Swap API v3 provider identifier back to Desktop's `Protocol`
  * union so existing route cards, icons, and decentralization ratings stay seamless.
+ *
+ * Security: fail closed (`null`) for any unrecognized provider instead of silently
+ * mapping it onto `'Thorchain'`.
  */
-export const v3ProviderToProtocol = (provider: string): Protocol => {
+export const v3ProviderToProtocol = (provider: string): Protocol | null => {
   const upper = provider.trim().toUpperCase()
-  if (upper.startsWith('THORCHAIN')) return 'Thorchain'
-  if (upper.startsWith('MAYACHAIN')) return 'Mayachain'
-  if (upper.startsWith('CHAINFLIP')) return 'Chainflip'
-  if (upper === 'NEAR' || upper.includes('NEAR') || upper.includes('ONECLICK')) return 'OneClick'
-  // Additional v3 venues (e.g., EVM DEXs) fall back to Thorchain badge unless extended
-  return 'Thorchain'
+  if (upper === 'THORCHAIN' || upper === 'THORCHAIN_MEMOLESS') return 'Thorchain'
+  if (upper === 'MAYACHAIN') return 'Mayachain'
+  if (upper === 'CHAINFLIP') return 'Chainflip'
+  if (upper === 'NEAR') return 'OneClick'
+  return null
 }
 
 /**

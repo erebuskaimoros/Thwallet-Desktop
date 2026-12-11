@@ -1,4 +1,5 @@
 import { ETHChain } from '@xchainjs/xchain-ethereum'
+import { SOLChain } from '@xchainjs/xchain-solana'
 import { option as O } from 'fp-ts'
 import { describe, expect, it } from 'vitest'
 
@@ -58,6 +59,23 @@ describe('poolInboundMismatch', () => {
   it('says there is no inbound when the chain row is missing', () => {
     expect(poolInboundMismatch(inbound('0xvault', O.none), O.none, ETHChain)).toBe(
       'No current ETH inbound address. Refresh and try again.'
+    )
+  })
+
+  it('compares Solana Base58 vault addresses strictly case-sensitively', () => {
+    const validSol = '3nV6bV8kF1dX9qP2mR7tY4wZ5cL8nH6jK2pQ9vB3xW1a'
+    const mutatedSol = '3nv6bv8kf1dx9qp2mr7ty4wz5cl8nh6jk2pq9vb3xw1a'
+    const makeSol = (address: string): PoolAddress => ({
+      protocol: THORChain,
+      chain: SOLChain,
+      address,
+      router: O.none,
+      halted: false
+    })
+
+    expect(poolInboundMismatch(makeSol(validSol), O.some(makeSol(validSol)), SOLChain)).toBeNull()
+    expect(poolInboundMismatch(makeSol(mutatedSol), O.some(makeSol(validSol)), SOLChain)).toContain(
+      `Vault address ${mutatedSol} does not match the current SOL vault address (${validSol})`
     )
   })
 })

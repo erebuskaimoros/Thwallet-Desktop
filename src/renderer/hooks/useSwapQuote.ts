@@ -338,6 +338,7 @@ export const useSwapQuote = ({
               })
 
               const targetDecimal = getDecimalSync(targetAsset)
+              const allowedProviderSet = new Set(v3Providers.map((p) => p.toUpperCase()))
               const adapted: ExtendedQuoteSwap[] = []
               for (const route of rateResponse.routes ?? []) {
                 const quote = v3RouteToExtendedQuoteSwap({
@@ -350,9 +351,15 @@ export const useSwapQuote = ({
                   streamingInterval: streaming.enabled ? streaming.interval : 1,
                   streamingQuantity: streaming.enabled ? streaming.quantity : 1,
                   sessionId: thorchainV3Client.sessionId,
-                  network
+                  network,
+                  allowedProviders: allowedProviderSet
                 })
-                if (quote && v3HandledProtocols.includes(quote.protocol)) {
+                if (
+                  quote &&
+                  quote.v3Meta &&
+                  allowedProviderSet.has(quote.v3Meta.provider.toUpperCase()) &&
+                  v3HandledProtocols.includes(quote.protocol)
+                ) {
                   adapted.push(quote)
                 }
               }
@@ -424,9 +431,16 @@ export const useSwapQuote = ({
         const nextSelected = pickSelectedQuote(sortedQuotes, sortedApprovalBlocked, preferredProtocolRef.current)
 
         setQuotes(O.some(quotesForSelection))
-        // Reset the UI expiry window only when a new quote response lands — not when the
-        // user merely switches the selected protocol in the existing result set.
-        setExpiry(new Date(Date.now() + 15 * 60 * 1000))
+        // Use the selected v3 route's server-supplied `expiresAt` when valid; fall back to 15m for direct quotes.
+        const computeExpiryForQuote = (quote: ExtendedQuoteSwap | undefined): Date => {
+          const rawExpiry = quote?.v3Meta?.route.expiresAt
+          if (typeof rawExpiry === 'number' && Number.isFinite(rawExpiry) && rawExpiry > 0) {
+            const ms = rawExpiry >= 1e12 ? rawExpiry : rawExpiry * 1000
+            if (ms > Date.now()) return new Date(ms)
+          }
+          return new Date(Date.now() + 15 * 60 * 1000)
+        }
+        setExpiry(computeExpiryForQuote(nextSelected))
 
         if (nextSelected) {
           // Only clear a sticky preference when that protocol disappeared from the new set.
@@ -501,6 +515,11 @@ export const useSwapQuote = ({
     if (quote.protocol === 'Mayachain' && (isBtcTaprootAddress(source) || isBtcTaprootAddress(destination))) return
     preferredProtocolRef.current = quote.protocol
     setSelectedQuote(O.some(quote))
+    const rawExpiry = quote.v3Meta?.route.expiresAt
+    if (typeof rawExpiry === 'number' && Number.isFinite(rawExpiry) && rawExpiry > 0) {
+      const ms = rawExpiry >= 1e12 ? rawExpiry : rawExpiry * 1000
+      setExpiry(new Date(ms))
+    }
   }, [])
 
   const resetQuote = useCallback(() => {

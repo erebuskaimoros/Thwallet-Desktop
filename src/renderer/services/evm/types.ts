@@ -25,10 +25,14 @@ export type SendTxParams = {
   walletIndex: number
   hdMode: HDMode
   walletType: WalletType
+  /** When true, never reduce native transfer amount to absorb gas (required for committed/memoless transfers). */
+  exactAmount?: boolean
 }
 
 export type SendPoolTxParams = SendTxParams & {
   router: O.Option<Address>
+  /** Optional validated deposit expiry (Unix seconds); caps EVM depositWithExpiry deadline. */
+  expiry?: number
 }
 
 export type SendContractCallTxParams = {
@@ -73,7 +77,12 @@ export type ApproveParams = {
   amount?: BaseAmount
 }
 
-export type IsApproveParams = { contractAddress: Address; spenderAddress: Address; fromAddress: Address }
+export type IsApproveParams = {
+  contractAddress: Address
+  spenderAddress: Address
+  fromAddress: Address
+  amount?: BaseAmount
+}
 
 /** Params for reading the raw ERC-20 allowance (includes token decimals for BaseAmount). */
 export type AllowanceParams = IsApproveParams & { decimals: number }

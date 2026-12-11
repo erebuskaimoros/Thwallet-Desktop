@@ -102,7 +102,15 @@ export const createEvmTransactionService = (
                 ? getAddress(getContractAddressFromAsset(params.asset as TokenAsset))
                 : ZeroAddress
 
-              const expiration = blockTime + DEPOSIT_EXPIRATION_OFFSET
+              const defaultExpiration = blockTime + DEPOSIT_EXPIRATION_OFFSET
+              if (params.expiry !== undefined) {
+                const nowSec = Math.floor(Date.now() / 1000)
+                if (nowSec >= params.expiry || blockTime >= params.expiry) {
+                  throw new Error('Swap deposit deadline expired before signing. Please refresh the quote.')
+                }
+              }
+              const expiration =
+                params.expiry !== undefined ? Math.min(defaultExpiration, params.expiry) : defaultExpiration
               const depositParams = [
                 params.recipient,
                 checkSummedContractAddress,
@@ -192,7 +200,8 @@ export const createEvmTransactionService = (
       hdMode: params.hdMode,
       apiKey,
       evmRpcUrl,
-      gasMultiplier
+      gasMultiplier,
+      ...(params.expiry !== undefined ? { expiry: params.expiry } : {})
     }
     const encoded = ipcLedgerDepositTxParamsIO.encode(ipcParams)
 
@@ -367,12 +376,20 @@ export const createEvmTransactionService = (
 
   const runIsApprovedERC20Token$ = (
     client: EvmClient,
-    { contractAddress, spenderAddress, fromAddress }: IsApproveParams
+    { contractAddress, spenderAddress, fromAddress, amount }: IsApproveParams
   ): LiveData<ApiError, boolean> => {
     const provider = client.getProvider()
 
     return FP.pipe(
-      Rx.from(isApproved({ provider, contractAddress, spenderAddress, fromAddress })),
+      Rx.from(
+        isApproved({
+          provider,
+          contractAddress,
+          spenderAddress,
+          fromAddress,
+          ...(amount !== undefined ? { amount } : {})
+        })
+      ),
       RxOp.map(RD.success),
       RxOp.catchError((error): LiveData<ApiError, boolean> =>
         Rx.of(
@@ -580,6 +597,9 @@ export const createEvmTransactionService = (
               const maxSendableBn = nativeBal.amount().minus(feeCap.amount())
               if (maxSendableBn.lte(0)) {
                 throw new Error('Insufficient funds for gas')
+              }
+              if (params.exactAmount && amount.amount().gt(maxSendableBn)) {
+                throw new Error('Insufficient funds to cover exact transfer amount plus gas')
               }
               const nextAmount = amount.amount().gt(maxSendableBn)
                 ? baseAmount(maxSendableBn.integerValue(BigNumber.ROUND_FLOOR), amount.decimal)

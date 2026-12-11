@@ -1,66 +1,128 @@
 import { XRPChain } from '@xchainjs/xchain-ripple'
-import { AnyAsset, AssetType, Chain, getContractAddressFromAsset, TokenAsset } from '@xchainjs/xchain-util'
+import { AnyAsset, AssetType, Chain } from '@xchainjs/xchain-util'
 import BigNumber from 'bignumber.js'
 import { option as O } from 'fp-ts'
 
 import { parseSwapMemoDestination, swapDestinationMatches } from '../../helpers/memoHelper'
-import { CHAIN_TO_V3_CHAIN_ID, isV3EvmChain } from './tokens'
+import {
+  assetToV3Identifier,
+  CHAIN_TO_V3_CHAIN_ID,
+  isV3EvmChain,
+  SUPPORTED_V3_PROVIDERS,
+  v3AssetIdentifiersMatch
+} from './tokens'
 import type { V3Execution, V3Route } from './types'
 
 const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
-const HEX_DATA_RE = /^0x[0-9a-fA-F]*$/
-const STRICT_UINT_RE = /^(0x[0-9a-fA-F]+|\d+)$/
 const MAX_UINT32 = 4294967295
-const ZERO_BIGINT = BigInt(0)
-const MIN_EVM_GAS_LIMIT = BigInt(21_000)
-const MAX_EVM_GAS_LIMIT = BigInt(5_000_000)
+const SWAP_MEMO_FUNCTIONS = new Set(['=', 'swap', 's'])
 
 /**
- * Dangerous 4-byte ERC-20 / Permit function selectors that must NEVER appear on a
- * server-supplied `signed_transaction` calldata payload (`transfer`, `approve`,
- * `transferFrom`, `increaseAllowance`, `permit`).
+ * THORChain official L1 pool short codes (verified against live `/thorchain/pools` + native RUNE).
  */
-const FORBIDDEN_EVM_SELECTORS = new Set([
-  '0xa9059cbb', // transfer(address,uint256)
-  '0x095ea7b3', // approve(address,uint256)
-  '0x23b872dd', // transferFrom(address,address,uint256)
-  '0x39509351', // increaseAllowance(address,uint256)
-  '0xd505accf' // permit(...)
-])
+const THORCHAIN_NATIVE_SHORT_CODES: Readonly<Record<string, string>> = {
+  r: 'THOR.RUNE',
+  b: 'BTC.BTC',
+  e: 'ETH.ETH',
+  g: 'GAIA.ATOM',
+  d: 'DOGE.DOGE',
+  l: 'LTC.LTC',
+  c: 'BCH.BCH',
+  a: 'AVAX.AVAX',
+  s: 'BSC.BNB',
+  f: 'BASE.ETH',
+  x: 'XRP.XRP',
+  tr: 'TRON.TRX',
+  o: 'SOL.SOL',
+  z: 'ZEC.ZEC'
+}
 
-const SWAP_MEMO_FUNCTIONS = new Set(['=', 'swap', 's'])
+const THORCHAIN_CHAIN_SHORT_CODES: Readonly<Record<string, string>> = {
+  r: 'THOR',
+  b: 'BTC',
+  e: 'ETH',
+  g: 'GAIA',
+  d: 'DOGE',
+  l: 'LTC',
+  c: 'BCH',
+  a: 'AVAX',
+  s: 'BSC',
+  f: 'BASE',
+  x: 'XRP',
+  tr: 'TRON',
+  o: 'SOL',
+  z: 'ZEC'
+}
+
+/**
+ * MAYAChain official L1 pool short codes (`common/asset.go`).
+ * Note: `c`, `a`, `d`, `x` differ from THORChain (`MAYA.CACAO`, `ARB.ETH`, `DASH.DASH`, `XRD.XRD`).
+ */
+const MAYACHAIN_NATIVE_SHORT_CODES: Readonly<Record<string, string>> = {
+  c: 'MAYA.CACAO',
+  b: 'BTC.BTC',
+  e: 'ETH.ETH',
+  r: 'THOR.RUNE',
+  d: 'DASH.DASH',
+  k: 'KUJI.KUJI',
+  a: 'ARB.ETH',
+  z: 'ZEC.ZEC',
+  x: 'XRD.XRD'
+}
+
+const MAYACHAIN_CHAIN_SHORT_CODES: Readonly<Record<string, string>> = {
+  c: 'MAYA',
+  b: 'BTC',
+  e: 'ETH',
+  r: 'THOR',
+  d: 'DASH',
+  k: 'KUJI',
+  a: 'ARB',
+  z: 'ZEC',
+  x: 'XRD'
+}
 
 export type ValidateCommittedV3SwapParams = {
   provider: string
   route: V3Route
   sourceAsset: AnyAsset
+  targetAsset: AnyAsset
   sourceDecimal: number
   sender: string
   expectedDestination: string
   requestedSellAmount: BigNumber // human decimal amount (e.g. 0.5 ETH)
   quotedExpectedBuyAmount: BigNumber // human decimal amount shown to user before commit
-  previewMinBuyAmount?: BigNumber // minBuyAmount from /v3/preview (commit must not downgrade it)
+  previewMinBuyAmount?: BigNumber // minBuyAmount from /v3/preview (commit must not downgrade or drop it)
   expectedApprovalSpender?: string // consensus / previewed approval spender if applicable
   slipTolerancePercent: number // e.g. 3 for 3%
   nowMs?: number
 }
 
 export type ValidatedV3Execution = {
-  method: 'thorchain_deposit' | 'transfer' | 'signed_transaction'
+  provider: string
+  method: 'thorchain_deposit' | 'transfer'
   execution: V3Execution
+  targetAsset: AnyAsset
+  expectedDestination: string
+  /** User-approved minimum buy amount (human decimal) enforced on memos & memoless preflight. */
+  requiredMinBuyAmount: BigNumber
   /** Validated sell amount (human decimal); for transfer/memoless routes may be <= requestedSellAmount. */
   effectiveSellAmount: BigNumber
-  /** Validated base-unit integer string for transfer/deposit amount (exact BigNumber scaling). */
+  /** Validated base-unit integer string for chain transfer/deposit amount (exact BigNumber scaling). */
   effectiveSellAmountBase: string
+  /** Validated THORChain 1e8 integer string for memoless `/thorchain/memo/check/{asset}/{amount}`. */
+  effectiveSellAmount1e8?: string
+  /** Canonical THORChain v3 source asset identifier (e.g. `BTC.BTC`, `ETH.USDC-0x...`). */
+  sourceV3AssetId?: string
+  /** Expected 5-digit memoless reference from `route.meta.thorchain.memoless.reference`, if supplied. */
+  expectedMemolessReference?: string
   /** Validated router address for EVM `thorchain_deposit`. */
   router?: string
+  /** Validated deposit expiry as Unix timestamp in seconds (used to cap EVM depositWithExpiry). */
+  expirySeconds?: number
   /** Validated XRP uint32 destinationTag for XRP `transfer`. */
   destinationTag?: number
-  /** Normalized base-10 wei string for EVM `signed_transaction`. */
-  valueWei?: string
-  /** Normalized base-10 capped gas limit string for EVM `signed_transaction`. */
-  gasLimit?: string
 }
 
 /**
@@ -116,18 +178,6 @@ const parsePositiveDecimal = (value: string | number | null | undefined): BigNum
   return bn && bn.gt(0) ? bn : null
 }
 
-const parseStrictNonNegativeBigInt = (value: string | null | undefined): bigint | null => {
-  if (value === null || value === undefined || value === '') return ZERO_BIGINT
-  const trimmed = value.trim()
-  if (!STRICT_UINT_RE.test(trimmed)) return null
-  try {
-    const parsed = BigInt(trimmed)
-    return parsed >= ZERO_BIGINT ? parsed : null
-  } catch {
-    return null
-  }
-}
-
 const parseExpiryMs = (raw: string | number | null | undefined): number | null => {
   if (raw === null || raw === undefined || raw === '') return null
   if (typeof raw === 'number') {
@@ -159,34 +209,291 @@ const allowedMethodsForProvider = (provider: string): ReadonlySet<string> | null
   const upper = provider.trim().toUpperCase()
   if (upper === 'THORCHAIN' || upper === 'MAYACHAIN') return new Set(['thorchain_deposit'])
   if (upper === 'THORCHAIN_MEMOLESS' || upper === 'NEAR') return new Set(['transfer'])
+  // Fail closed for any unrecognized provider
   return null
+}
+
+/**
+ * Verifies that a THORChain / MAYAChain swap memo's output asset field (`parts[1]`)
+ * resolves to the exact locally selected L1 `targetAsset`.
+ *
+ * Supports:
+ * - Protocol-specific native short codes (e.g. `e` → `ETH.ETH`, `c` → `BCH.BCH` on THOR / `MAYA.CACAO` on MAYA)
+ * - Full canonical L1 identifiers (`ETH.ETH`, `ETH.USDC-0xA0b8...`, `SOL.USDC-EPjF...`)
+ * - UTXO shortened token memos with chain (or chain short code), ticker, and >=4-char contract suffix
+ *   (e.g. `ETH.USDC-0XEB48`, `ETH.USDC-EB48`, `e.usdc-eb48`)
+ *
+ * Rejects synth (`/`), trade (`~`), same-chain different tokens, and unrecognized abbreviations.
+ */
+export const memoBuyAssetMatchesTarget = (
+  rawMemoAsset: string,
+  targetAsset: AnyAsset,
+  protocol: 'THORCHAIN' | 'MAYACHAIN'
+): boolean => {
+  const trimmed = rawMemoAsset.trim()
+  if (!trimmed) return false
+  // Reject synth (`/`) or trade (`~`) asset substitutions on L1 swaps
+  if (trimmed.includes('/') || trimmed.includes('~')) return false
+
+  const expectedId = assetToV3Identifier(targetAsset)
+  if (!expectedId) return false
+
+  const nativeShortCodes = protocol === 'MAYACHAIN' ? MAYACHAIN_NATIVE_SHORT_CODES : THORCHAIN_NATIVE_SHORT_CODES
+  const chainShortCodes = protocol === 'MAYACHAIN' ? MAYACHAIN_CHAIN_SHORT_CODES : THORCHAIN_CHAIN_SHORT_CODES
+
+  // Single-token short code (e.g. `e`, `b`, `r`, `tr`, `z`)
+  if (!trimmed.includes('.')) {
+    if (targetAsset.type !== AssetType.NATIVE) return false
+    const resolved = nativeShortCodes[trimmed.toLowerCase()]
+    if (!resolved) return false
+    return v3AssetIdentifiersMatch(resolved, expectedId, targetAsset.chain)
+  }
+
+  const dotIdx = trimmed.indexOf('.')
+  if (dotIdx <= 0 || dotIdx === trimmed.length - 1) return false
+  const rawChain = trimmed.slice(0, dotIdx).trim()
+  const rawSym = trimmed.slice(dotIdx + 1).trim()
+  if (!rawChain || !rawSym) return false
+
+  const expectedChainPrefix = expectedId.slice(0, expectedId.indexOf('.')).toUpperCase()
+  const resolvedChain = chainShortCodes[rawChain.toLowerCase()] ?? rawChain.toUpperCase()
+  if (resolvedChain !== expectedChainPrefix) return false
+
+  if (targetAsset.type === AssetType.NATIVE) {
+    if (rawSym.includes('-')) return false
+    return rawSym.toUpperCase() === targetAsset.ticker.toUpperCase()
+  }
+
+  if (targetAsset.type === AssetType.TOKEN) {
+    const dashIdx = rawSym.indexOf('-')
+    if (dashIdx <= 0 || dashIdx === rawSym.length - 1) return false
+    const memoTicker = rawSym.slice(0, dashIdx).trim().toUpperCase()
+    const memoContract = rawSym.slice(dashIdx + 1).trim()
+    if (memoTicker !== targetAsset.ticker.toUpperCase() || !memoContract) return false
+
+    const targetDashIdx = targetAsset.symbol.indexOf('-')
+    if (targetDashIdx <= 0) return false
+    const targetContract = targetAsset.symbol.slice(targetDashIdx + 1).trim()
+    if (!targetContract) return false
+
+    if (isV3EvmChain(targetAsset.chain)) {
+      const mc = memoContract.replace(/^0x/i, '').toLowerCase()
+      const tc = targetContract.replace(/^0x/i, '').toLowerCase()
+      if (!mc || !tc) return false
+      return mc === tc || (mc.length >= 4 && tc.endsWith(mc))
+    }
+
+    // Non-EVM Base58 contracts (SOL/TRON) are strictly case-sensitive
+    return memoContract === targetContract || (memoContract.length >= 4 && targetContract.endsWith(memoContract))
+  }
+
+  return false
+}
+
+/**
+ * Parses `LIM` from `parts[3]` (`LIM[/INTERVAL[/QUANTITY]]`) supporting plain base-10
+ * integers and THORChain compact scientific notation (`123e4`).
+ * Returns `null` on malformed syntax.
+ */
+export const parseMemoTradeLimit = (
+  rawLimitField: string | undefined
+): { units: BigNumber; isCompactNotation: boolean } | null => {
+  const limPart = (rawLimitField ?? '').split('/')[0]?.trim() ?? ''
+  if (!limPart) {
+    return { units: new BigNumber(0), isCompactNotation: false }
+  }
+  if (/^\d+$/.test(limPart)) {
+    return { units: new BigNumber(limPart), isCompactNotation: false }
+  }
+  const sciMatch = /^(\d+)[eE](\d+)$/.exec(limPart)
+  if (sciMatch) {
+    const exp = Number(sciMatch[2])
+    if (!Number.isInteger(exp) || exp < 0 || exp > 30) return null
+    return { units: new BigNumber(sciMatch[1]).shiftedBy(exp), isCompactNotation: true }
+  }
+  return null
+}
+
+/**
+ * Validates a THORChain or MAYAChain swap memo (`=:ASSET:DEST:LIM[/INT/QTY]`) before signing.
+ * Shared by both `thorchain_deposit` and `THORCHAIN_MEMOLESS` (after resolving the registered
+ * memo via THORNode `/thorchain/memo/check/{asset}/{amount}`).
+ */
+export const validateSwapMemo = (
+  memo: string,
+  {
+    protocol,
+    targetAsset,
+    expectedDestination,
+    requiredMinBuyAmount
+  }: {
+    protocol: 'THORCHAIN' | 'MAYACHAIN'
+    targetAsset: AnyAsset
+    expectedDestination: string
+    requiredMinBuyAmount: BigNumber
+  }
+): void => {
+  const trimmed = memo.trim()
+  if (!trimmed) {
+    throw new Error('Refused to sign swap: missing swap memo.')
+  }
+  const parts = trimmed.split(':')
+  const fn = parts[0]?.trim().toLowerCase() ?? ''
+  if (!SWAP_MEMO_FUNCTIONS.has(fn)) {
+    throw new Error(`Refused to sign swap: unexpected memo function "${parts[0] ?? ''}".`)
+  }
+  if (swapMemoHasAffiliate(trimmed)) {
+    throw new Error('Refused to sign swap: unexpected affiliate fee in swap memo.')
+  }
+  if (swapMemoHasDexAggregatorTail(trimmed)) {
+    throw new Error('Refused to sign swap: unexpected DEX aggregator parameters in swap memo.')
+  }
+
+  const rawBuyAsset = parts[1]?.trim() ?? ''
+  if (!memoBuyAssetMatchesTarget(rawBuyAsset, targetAsset, protocol)) {
+    throw new Error(
+      `Refused to sign swap: swap memo output asset "${rawBuyAsset || 'missing'}" does not match selected target asset.`
+    )
+  }
+
+  const oMemoDest = parseSwapMemoDestination(trimmed)
+  if (O.isNone(oMemoDest) || !swapDestinationMatches(oMemoDest.value, expectedDestination)) {
+    throw new Error('Refused to sign swap: swap memo destination does not match your recipient address.')
+  }
+
+  // Protocol base-unit decimals for trade limit: MAYA.CACAO is 1e10 on MAYAChain; all others are 1e8.
+  const protocolDecimals =
+    protocol === 'MAYACHAIN' && targetAsset.chain === 'MAYA' && targetAsset.ticker.toUpperCase() === 'CACAO' ? 10 : 8
+  const requiredMinUnits =
+    requiredMinBuyAmount.isFinite() && requiredMinBuyAmount.gt(0)
+      ? requiredMinBuyAmount.shiftedBy(protocolDecimals).integerValue(BigNumber.ROUND_FLOOR)
+      : new BigNumber(0)
+
+  const parsedLimit = parseMemoTradeLimit(parts[3])
+  if (!parsedLimit) {
+    throw new Error(`Refused to sign swap: malformed trade limit in swap memo (${parts[3] ?? ''}).`)
+  }
+
+  if (requiredMinUnits.gt(0)) {
+    if (parsedLimit.units.lte(0)) {
+      throw new Error('Refused to sign swap: swap memo trade limit is missing or zero.')
+    }
+    const minAcceptableUnits = parsedLimit.isCompactNotation
+      ? BigNumber.max(new BigNumber(1), requiredMinUnits.multipliedBy('0.995').integerValue(BigNumber.ROUND_FLOOR))
+      : BigNumber.max(new BigNumber(1), requiredMinUnits.minus(1))
+    if (parsedLimit.units.lt(minAcceptableUnits)) {
+      throw new Error(
+        `Refused to sign swap: swap memo trade limit (${parsedLimit.units.toFixed(0)}) is below your approved minimum (${requiredMinUnits.toFixed(0)}).`
+      )
+    }
+  }
+}
+
+export type MemolessReferencePreflightResponse = {
+  reference: string
+  available: boolean
+  can_register: boolean
+  expires_at: string
+  usage_count: string
+  max_use: string
+  memo?: string
+}
+
+/**
+ * Validates the live THORNode `/thorchain/memo/check/{asset}/{amount1e8}` preflight response
+ * for a `THORCHAIN_MEMOLESS` swap before signing:
+ * - Reference must be currently registered and active (`available === false`)
+ * - Reference must not have exhausted its usage limit (`max_use === "0"` or `usage_count < max_use`)
+ * - If the v3 route metadata declared a reference ID, it must match THORNode's extracted reference
+ * - The registered swap memo must pass `validateSwapMemo` (buy asset, destination, min trade limit,
+ *   zero affiliate, no DEX aggregator tail)
+ */
+export const validateMemolessPreflightResponse = (
+  preflight: MemolessReferencePreflightResponse,
+  {
+    targetAsset,
+    expectedDestination,
+    requiredMinBuyAmount,
+    expectedReference
+  }: {
+    targetAsset: AnyAsset
+    expectedDestination: string
+    requiredMinBuyAmount: BigNumber
+    expectedReference?: string
+  }
+): void => {
+  if (preflight.available !== false) {
+    throw new Error(
+      `Refused to sign memoless swap: reference "${preflight.reference || 'unknown'}" is not registered or has expired on THORChain.`
+    )
+  }
+
+  const resolvedRef = preflight.reference?.trim() ?? ''
+  if (!resolvedRef) {
+    throw new Error('Refused to sign memoless swap: THORNode returned an empty reference ID.')
+  }
+  if (expectedReference && expectedReference.trim()) {
+    const exp = expectedReference.trim()
+    // Normalize numeric zero-padding differences if both are pure digits (e.g. "123" vs "00123")
+    const bothDigits = /^\d+$/.test(resolvedRef) && /^\d+$/.test(exp)
+    const refMatches = bothDigits ? BigInt(resolvedRef) === BigInt(exp) : resolvedRef === exp
+    if (!refMatches) {
+      throw new Error(
+        `Refused to sign memoless swap: THORNode reference "${resolvedRef}" does not match committed reference "${exp}".`
+      )
+    }
+  }
+
+  const maxUseRaw = preflight.max_use?.trim() ?? '0'
+  const usageCountRaw = preflight.usage_count?.trim() ?? '0'
+  if (!/^\d+$/.test(maxUseRaw) || !/^\d+$/.test(usageCountRaw)) {
+    throw new Error('Refused to sign memoless swap: invalid reference usage counters from THORNode.')
+  }
+  const maxUse = BigInt(maxUseRaw)
+  const usageCount = BigInt(usageCountRaw)
+  if (maxUse > BigInt(0) && usageCount >= maxUse) {
+    throw new Error('Refused to sign memoless swap: reference memo usage limit has already been reached.')
+  }
+
+  const registeredMemo = preflight.memo?.trim() ?? ''
+  if (!registeredMemo) {
+    throw new Error('Refused to sign memoless swap: THORNode returned no registered memo for this amount.')
+  }
+
+  validateSwapMemo(registeredMemo, {
+    protocol: 'THORCHAIN',
+    targetAsset,
+    expectedDestination,
+    requiredMinBuyAmount
+  })
 }
 
 /**
  * Security-critical pre-sign validation for a committed THORChain Swap API v3 route.
  *
  * Refuses to sign if:
- * 1. Route or deposit expiry has elapsed or is unparseable.
- * 2. Any affiliate fee > 0 (or unparseable) is present in `route.fees` or swap memo.
- * 3. Committed `expectedBuyAmount` worsened past user's slippage tolerance or
- *    `minBuyAmount` was downgraded below `/v3/preview`.
- * 4. Execution method violates provider binding (e.g. downgrading THORCHAIN/MAYACHAIN to `transfer`)
- *    or targets a different chain than `sourceAsset.chain` (failing closed when missing on
- *    `signed_transaction` / `THORCHAIN_MEMOLESS`).
- * 5. `thorchain_deposit` spoofs `execution.protocol`, omits valid vault/router, redirects swap
- *    memo destination, or appends DEX-aggregator trailing fields (`parts[6+]`).
- * 6. `transfer` inflates amount above user-approved amount, omits amount on `THORCHAIN_MEMOLESS`,
- *    truncates/rounds sub-unit dust on memoless references, or carries an invalid XRP destinationTag.
- * 7. EVM `signed_transaction` has `transactions.length !== 1`, targets zero or source ERC-20
- *    contract, uses forbidden ERC-20/Permit selectors, mismatches `from`, has invalid hex/gas,
- *    or attaches unexpected native ETH value.
+ * 1. Provider is outside the audited `SUPPORTED_V3_PROVIDERS` allowlist (`THORCHAIN`,
+ *    `THORCHAIN_MEMOLESS`, `MAYACHAIN`, `NEAR`).
+ * 2. Route or deposit expiry has elapsed or is unparseable.
+ * 3. Any affiliate fee > 0 (or unparseable) is present in `route.fees` or swap memo.
+ * 4. Route `sellAsset`/`buyAsset` mismatch the user's selected pair.
+ * 5. Committed `expectedBuyAmount` worsened past user's slippage tolerance or `minBuyAmount`
+ *    was dropped, zeroed, malformed, or downgraded below `/v3/preview`.
+ * 6. Execution method violates provider binding (fail-closed; raw `signed_transaction` disabled)
+ *    or targets a different chain than `sourceAsset.chain`.
+ * 7. `thorchain_deposit` spoofs `execution.protocol`, omits valid vault/router, or has a memo
+ *    whose buy asset, destination, trade limit, affiliate fields, or DEX tail fail `validateSwapMemo`.
+ * 8. `transfer` inflates amount above user-approved amount or `commit.sellAmount`, omits exact
+ *    reference-encoded amount on `THORCHAIN_MEMOLESS`, truncates sub-unit or sub-1e8 dust on
+ *    memoless, attaches any memo/tag to `THORCHAIN_MEMOLESS`, carries an unknown attachment type,
+ *    attaches a text memo to an ERC-20 transfer (which drops memos), or has an invalid XRP tag.
  */
 export const validateCommittedV3Swap = ({
   provider,
   route,
   sourceAsset,
+  targetAsset,
   sourceDecimal,
-  sender,
   expectedDestination,
   requestedSellAmount,
   quotedExpectedBuyAmount,
@@ -196,6 +503,11 @@ export const validateCommittedV3Swap = ({
   nowMs = Date.now()
 }: ValidateCommittedV3SwapParams): ValidatedV3Execution => {
   const upperProvider = provider.trim().toUpperCase()
+
+  // 0. Provider allowlist (fail closed)
+  if (!SUPPORTED_V3_PROVIDERS.has(upperProvider)) {
+    throw new Error(`Refused to sign swap: provider "${upperProvider || 'unknown'}" is not allowed.`)
+  }
 
   // 1. Route expiry guard (fail closed if set and unparseable or elapsed)
   if (route.expiresAt !== null && route.expiresAt !== undefined) {
@@ -208,7 +520,20 @@ export const validateCommittedV3Swap = ({
     }
   }
 
-  // 2. Zero-affiliate fee guard (fail closed on unparseable or > 0 affiliate fees)
+  // 2. Pair binding (if server echoed sellAsset / buyAsset, verify exact match to user's pair)
+  const expectedSellId = assetToV3Identifier(sourceAsset)
+  const expectedBuyId = assetToV3Identifier(targetAsset)
+  if (!expectedSellId || !expectedBuyId) {
+    throw new Error('Refused to sign swap: selected asset pair is not supported for v3 execution.')
+  }
+  if (route.sellAsset && !v3AssetIdentifiersMatch(route.sellAsset, expectedSellId, sourceAsset.chain)) {
+    throw new Error(`Refused to sign swap: committed sellAsset (${route.sellAsset}) does not match ${expectedSellId}.`)
+  }
+  if (route.buyAsset && !v3AssetIdentifiersMatch(route.buyAsset, expectedBuyId, targetAsset.chain)) {
+    throw new Error(`Refused to sign swap: committed buyAsset (${route.buyAsset}) does not match ${expectedBuyId}.`)
+  }
+
+  // 3. Zero-affiliate fee guard (fail closed on unparseable or > 0 affiliate fees)
   for (const fee of route.fees ?? []) {
     if (fee.type?.toLowerCase() === 'affiliate') {
       const feeAmount = tryParseBigNumber(fee.amount ?? '0')
@@ -218,39 +543,65 @@ export const validateCommittedV3Swap = ({
     }
   }
 
-  // 3. Output / slippage drift & minBuyAmount floor guard
+  // 4. Output / slippage drift & minBuyAmount floor guard
   const committedExpectedBuy = parsePositiveDecimal(route.expectedBuyAmount)
   if (!committedExpectedBuy) {
     throw new Error('Refused to sign swap: committed route is missing a positive expected output amount.')
   }
+  const safeSlip = Math.max(0, Math.min(slipTolerancePercent, 50))
+  const slipMultiplier = new BigNumber(1).minus(new BigNumber(safeSlip).div(100))
   if (quotedExpectedBuyAmount.isFinite() && quotedExpectedBuyAmount.gt(0)) {
-    const safeSlip = Math.max(0, Math.min(slipTolerancePercent, 50))
-    const minAcceptable = quotedExpectedBuyAmount.multipliedBy(new BigNumber(1).minus(new BigNumber(safeSlip).div(100)))
+    const minAcceptable = quotedExpectedBuyAmount.multipliedBy(slipMultiplier)
     if (committedExpectedBuy.lt(minAcceptable)) {
       throw new Error('Committed swap rate worsened beyond your slippage tolerance. Please re-quote.')
     }
   }
+
+  const hasExplicitCommittedMinBuy =
+    route.minBuyAmount !== null && route.minBuyAmount !== undefined && String(route.minBuyAmount).trim() !== ''
+  const parsedCommittedMinBuy = hasExplicitCommittedMinBuy ? tryParseBigNumber(route.minBuyAmount) : null
+  if (hasExplicitCommittedMinBuy && (!parsedCommittedMinBuy || parsedCommittedMinBuy.lt(0))) {
+    throw new Error('Refused to sign swap: committed route contains a malformed minimum output floor.')
+  }
+
   if (previewMinBuyAmount && previewMinBuyAmount.isFinite() && previewMinBuyAmount.gt(0)) {
-    const committedMinBuy = parsePositiveDecimal(route.minBuyAmount)
-    if (committedMinBuy && committedMinBuy.lt(previewMinBuyAmount)) {
+    if (!parsedCommittedMinBuy || parsedCommittedMinBuy.lte(0)) {
+      throw new Error('Refused to sign swap: committed route dropped or zeroed the previewed minimum output floor.')
+    }
+    if (parsedCommittedMinBuy.lt(previewMinBuyAmount)) {
       throw new Error('Committed minimum output dropped below previewed minimum. Please re-quote.')
     }
   }
 
-  // 4. Execution presence, provider-method binding, and chain binding
+  const committedMinBuy = parsedCommittedMinBuy && parsedCommittedMinBuy.gt(0) ? parsedCommittedMinBuy : null
+  const requiredMinBuyAmount = BigNumber.max(
+    committedExpectedBuy.multipliedBy(slipMultiplier),
+    previewMinBuyAmount && previewMinBuyAmount.isFinite() && previewMinBuyAmount.gt(0)
+      ? previewMinBuyAmount
+      : new BigNumber(0),
+    committedMinBuy ?? new BigNumber(0)
+  )
+
+  // 5. Execution presence, strict provider-method binding, and chain binding
   const execution = route.execution
   if (!execution) {
     throw new Error('Refused to sign swap: committed route contains no execution instructions.')
   }
 
+  if (execution.method === 'signed_transaction') {
+    throw new Error(
+      `Refused to sign swap: raw EVM signed_transaction execution is disabled for provider ${upperProvider}.`
+    )
+  }
+
   const allowedMethods = allowedMethodsForProvider(upperProvider)
-  if (allowedMethods && !allowedMethods.has(execution.method)) {
+  if (!allowedMethods || !allowedMethods.has(execution.method)) {
     throw new Error(
       `Refused to sign swap: execution method "${execution.method}" is not allowed for provider ${upperProvider}.`
     )
   }
 
-  const requireChainField = execution.method === 'signed_transaction' || upperProvider === 'THORCHAIN_MEMOLESS'
+  const requireChainField = upperProvider === 'THORCHAIN_MEMOLESS'
   if (!executionChainMatchesSource(execution.chain, sourceAsset.chain, requireChainField)) {
     throw new Error(
       `Refused to sign swap: execution chain (${execution.chain ?? 'missing'}) does not match source chain (${sourceAsset.chain}).`
@@ -258,10 +609,10 @@ export const validateCommittedV3Swap = ({
   }
 
   if (execution.method === 'thorchain_deposit') {
+    const expectedProto: 'THORCHAIN' | 'MAYACHAIN' = upperProvider === 'MAYACHAIN' ? 'MAYACHAIN' : 'THORCHAIN'
     // Prevent execution.protocol spoofing (e.g. MAYACHAIN on a THORCHAIN route downgrading MsgDeposit to MsgSend)
     if (execution.protocol && execution.protocol.trim().length > 0) {
       const execProto = execution.protocol.trim().toUpperCase()
-      const expectedProto = upperProvider.startsWith('MAYACHAIN') ? 'MAYACHAIN' : 'THORCHAIN'
       if (execProto !== expectedProto) {
         throw new Error(
           `Refused to sign swap: execution protocol (${execProto}) does not match selected protocol (${expectedProto}).`
@@ -269,6 +620,7 @@ export const validateCommittedV3Swap = ({
       }
     }
 
+    let expirySeconds: number | undefined
     if (execution.expiry !== null && execution.expiry !== undefined && execution.expiry !== '') {
       const expiryMs = parseExpiryMs(execution.expiry)
       if (expiryMs === null) {
@@ -277,28 +629,21 @@ export const validateCommittedV3Swap = ({
       if (nowMs > expiryMs) {
         throw new Error('Swap deposit memo expired before signing. Please refresh the quote.')
       }
+      expirySeconds = Math.floor(expiryMs / 1000)
     }
 
     const memo = execution.memo?.trim() ?? ''
-    if (!memo) {
-      throw new Error('Refused to sign swap: missing THORChain deposit memo.')
-    }
-    if (swapMemoHasAffiliate(memo)) {
-      throw new Error('Refused to sign swap: unexpected affiliate fee in swap memo.')
-    }
-    if (swapMemoHasDexAggregatorTail(memo)) {
-      throw new Error('Refused to sign swap: unexpected DEX aggregator parameters in swap memo.')
-    }
-
-    const oMemoDest = parseSwapMemoDestination(memo)
-    if (O.isNone(oMemoDest) || !swapDestinationMatches(oMemoDest.value, expectedDestination)) {
-      throw new Error('Refused to sign swap: swap memo destination does not match your recipient address.')
-    }
+    validateSwapMemo(memo, {
+      protocol: expectedProto,
+      targetAsset,
+      expectedDestination,
+      requiredMinBuyAmount
+    })
 
     const inboundAddress = execution.inboundAddress?.trim() ?? ''
     const isNativeSettlementDeposit =
-      ((upperProvider.startsWith('THORCHAIN') && sourceAsset.chain === 'THOR') ||
-        (upperProvider.startsWith('MAYACHAIN') && sourceAsset.chain === 'MAYA')) &&
+      ((expectedProto === 'THORCHAIN' && sourceAsset.chain === 'THOR') ||
+        (expectedProto === 'MAYACHAIN' && sourceAsset.chain === 'MAYA')) &&
       !inboundAddress
     if (!isNativeSettlementDeposit && !inboundAddress) {
       throw new Error('Refused to sign swap: missing inbound vault address.')
@@ -325,11 +670,17 @@ export const validateCommittedV3Swap = ({
       .toFixed(0)
 
     return {
+      provider: upperProvider,
       method: 'thorchain_deposit',
       execution,
+      targetAsset,
+      expectedDestination,
+      requiredMinBuyAmount,
       effectiveSellAmount: requestedSellAmount,
       effectiveSellAmountBase,
-      router: resolvedRouter
+      sourceV3AssetId: expectedSellId,
+      router: resolvedRouter,
+      expirySeconds
     }
   }
 
@@ -338,29 +689,60 @@ export const validateCommittedV3Swap = ({
     if (!depositAddress) {
       throw new Error('Refused to sign swap: missing transfer deposit address.')
     }
-    if (isV3EvmChain(sourceAsset.chain) && (!EVM_ADDRESS_RE.test(depositAddress) || depositAddress.toLowerCase() === ZERO_ADDRESS)) {
+    if (
+      isV3EvmChain(sourceAsset.chain) &&
+      (!EVM_ADDRESS_RE.test(depositAddress) || depositAddress.toLowerCase() === ZERO_ADDRESS)
+    ) {
       throw new Error('Refused to sign swap: invalid EVM deposit address.')
     }
 
-    // Never allow server to increase spend amount; for THORCHAIN_MEMOLESS require exact amount
-    // with no sub-unit precision overflow (corrupting the memoless reference suffix loses funds).
+    const isMemoless = upperProvider === 'THORCHAIN_MEMOLESS'
+
+    // Authoritative transfer amount resolution:
+    // - Memoless: MUST have explicit `execution.amount` with precision <= min(sourceDecimal, 8)
+    //   (no chain rounding AND no THORChain 1e8 Bifrost observation rounding).
+    // - Non-memoless (NEAR): prefer `execution.amount`, otherwise `route.sellAmount` (never silently
+    //   overpay `requestedSellAmount` when `commit.sellAmount` specifies a smaller deposit).
     let effectiveSellAmount = requestedSellAmount
-    const rawAmount = execution.amount?.trim() ?? ''
-    if (upperProvider === 'THORCHAIN_MEMOLESS' && !rawAmount) {
+    const rawExecAmount = execution.amount?.trim() ?? ''
+    const hasRouteSellAmount =
+      route.sellAmount !== null && route.sellAmount !== undefined && String(route.sellAmount).trim() !== ''
+    const parsedRouteSellAmount = hasRouteSellAmount ? parsePositiveDecimal(route.sellAmount) : null
+    if (hasRouteSellAmount) {
+      if (!parsedRouteSellAmount) {
+        throw new Error('Refused to sign swap: invalid commit sellAmount.')
+      }
+      if (parsedRouteSellAmount.gt(requestedSellAmount)) {
+        throw new Error('Refused to sign swap: committed sellAmount exceeds your approved swap amount.')
+      }
+    }
+
+    if (isMemoless && !rawExecAmount) {
       throw new Error('Refused to sign memoless swap: committed route is missing exact reference-encoded amount.')
     }
-    if (rawAmount) {
-      const commitAmount = parsePositiveDecimal(rawAmount)
+
+    if (rawExecAmount) {
+      const commitAmount = parsePositiveDecimal(rawExecAmount)
       if (!commitAmount) {
         throw new Error('Refused to sign swap: invalid transfer amount in committed route.')
       }
       if (commitAmount.gt(requestedSellAmount)) {
         throw new Error('Refused to sign swap: committed transfer amount exceeds your approved swap amount.')
       }
-      if (upperProvider === 'THORCHAIN_MEMOLESS' && (commitAmount.decimalPlaces() ?? 0) > sourceDecimal) {
-        throw new Error('Refused to sign memoless swap: committed amount precision exceeds chain decimals.')
+      if (parsedRouteSellAmount && commitAmount.gt(parsedRouteSellAmount)) {
+        throw new Error('Refused to sign swap: execution amount exceeds committed sellAmount.')
+      }
+      if (isMemoless) {
+        const maxMemolessDecimals = Math.min(sourceDecimal, 8)
+        if ((commitAmount.decimalPlaces() ?? 0) > maxMemolessDecimals) {
+          throw new Error(
+            `Refused to sign memoless swap: committed amount precision exceeds ${maxMemolessDecimals} decimals.`
+          )
+        }
       }
       effectiveSellAmount = commitAmount
+    } else if (parsedRouteSellAmount) {
+      effectiveSellAmount = parsedRouteSellAmount
     }
 
     const effectiveSellAmountBase = effectiveSellAmount
@@ -368,9 +750,16 @@ export const validateCommittedV3Swap = ({
       .integerValue(BigNumber.ROUND_FLOOR)
       .toFixed(0)
 
-    // Validate optional memo / XRP destination tag
+    const effectiveSellAmount1e8 = isMemoless
+      ? effectiveSellAmount.shiftedBy(8).integerValue(BigNumber.ROUND_FLOOR).toFixed(0)
+      : undefined
+
+    // Fail-closed attachment validation
     let destinationTag: number | undefined
     if (execution.attachment) {
+      if (isMemoless) {
+        throw new Error('Refused to sign memoless swap: unexpected attachment on amount-encoded memoless route.')
+      }
       if (sourceAsset.chain === XRPChain) {
         if (execution.attachment.type !== 'destination_tag') {
           throw new Error(`Refused to sign XRP swap: unsupported attachment type "${execution.attachment.type}".`)
@@ -381,7 +770,15 @@ export const validateCommittedV3Swap = ({
         }
         destinationTag = parsedTag
       } else if (execution.attachment.type === 'text') {
-        const memoVal = execution.attachment.value
+        if (isV3EvmChain(sourceAsset.chain) && sourceAsset.type === AssetType.TOKEN) {
+          throw new Error(
+            'Refused to sign ERC-20 transfer swap: ERC-20 transfers cannot carry a required text memo attachment.'
+          )
+        }
+        const memoVal = execution.attachment.value?.trim() ?? ''
+        if (!memoVal) {
+          throw new Error('Refused to sign swap: empty text attachment on transfer route.')
+        }
         if (swapMemoHasAffiliate(memoVal)) {
           throw new Error('Refused to sign swap: unexpected affiliate fee in transfer memo.')
         }
@@ -394,98 +791,29 @@ export const validateCommittedV3Swap = ({
             throw new Error('Refused to sign swap: transfer memo destination does not match your recipient address.')
           }
         }
+      } else {
+        throw new Error(
+          `Refused to sign swap: unsupported transfer attachment type "${execution.attachment.type}" on ${sourceAsset.chain}.`
+        )
       }
     }
 
     return {
+      provider: upperProvider,
       method: 'transfer',
       execution,
+      targetAsset,
+      expectedDestination,
+      requiredMinBuyAmount,
       effectiveSellAmount,
       effectiveSellAmountBase,
+      effectiveSellAmount1e8,
+      sourceV3AssetId: expectedSellId,
+      expectedMemolessReference: isMemoless
+        ? route.meta?.thorchain?.memoless?.reference?.trim() || undefined
+        : undefined,
       destinationTag
     }
-  }
-
-  if (execution.method === 'signed_transaction') {
-    const txs = execution.transactions ?? []
-    if (txs.length !== 1) {
-      throw new Error(`Refused to sign swap: expected exactly 1 signable transaction, received ${txs.length}.`)
-    }
-    const primaryTx = txs[0]
-
-    if (primaryTx.kind === 'evm') {
-      if (!isV3EvmChain(sourceAsset.chain)) {
-        throw new Error(`Refused to sign swap: EVM transaction returned for non-EVM chain ${sourceAsset.chain}.`)
-      }
-      const to = primaryTx.to?.trim() ?? ''
-      if (!EVM_ADDRESS_RE.test(to) || to.toLowerCase() === ZERO_ADDRESS) {
-        throw new Error('Refused to sign EVM swap: invalid target contract address.')
-      }
-      if (primaryTx.from && primaryTx.from.trim().toLowerCase() !== sender.trim().toLowerCase()) {
-        throw new Error('Refused to sign EVM swap: transaction sender does not match your wallet address.')
-      }
-      const data = primaryTx.data?.trim() ?? '0x'
-      if (!HEX_DATA_RE.test(data) || data.length % 2 !== 0) {
-        throw new Error('Refused to sign EVM swap: malformed transaction calldata.')
-      }
-
-      // Block direct ERC-20 drain / approval hijacking via raw calldata
-      if (data.length >= 10) {
-        const selector = data.slice(0, 10).toLowerCase()
-        if (FORBIDDEN_EVM_SELECTORS.has(selector)) {
-          throw new Error(`Refused to sign EVM swap: forbidden ERC-20/permit calldata selector ${selector}.`)
-        }
-      }
-      if (sourceAsset.type === AssetType.TOKEN) {
-        const tokenContract = getContractAddressFromAsset(sourceAsset as TokenAsset)
-        const normalizedContract = tokenContract.startsWith('0x') ? tokenContract.toLowerCase() : `0x${tokenContract.toLowerCase()}`
-        if (to.toLowerCase() === normalizedContract) {
-          throw new Error('Refused to sign ERC-20 swap: transaction target cannot be the token contract itself.')
-        }
-      }
-
-      const txValueWei = parseStrictNonNegativeBigInt(primaryTx.value)
-      if (txValueWei === null) {
-        throw new Error('Refused to sign EVM swap: invalid native transaction value.')
-      }
-      if (sourceAsset.type === AssetType.NATIVE) {
-        const requestedBase = requestedSellAmount
-          .shiftedBy(sourceDecimal)
-          .integerValue(BigNumber.ROUND_FLOOR)
-          .toFixed(0)
-        const maxWei = BigInt(requestedBase)
-        if (txValueWei > maxWei) {
-          throw new Error('Refused to sign EVM swap: transaction value exceeds your approved swap amount.')
-        }
-      } else if (txValueWei > ZERO_BIGINT) {
-        throw new Error('Refused to sign ERC-20 swap: unexpected non-zero native ETH/gas value attached to token swap.')
-      }
-
-      let normalizedGasLimit: string | undefined
-      if (primaryTx.gas !== null && primaryTx.gas !== undefined && primaryTx.gas.trim() !== '') {
-        const parsedGas = parseStrictNonNegativeBigInt(primaryTx.gas)
-        if (parsedGas === null || parsedGas < MIN_EVM_GAS_LIMIT || parsedGas > MAX_EVM_GAS_LIMIT) {
-          throw new Error('Refused to sign EVM swap: transaction gas limit is invalid or exceeds safety ceiling.')
-        }
-        normalizedGasLimit = parsedGas.toString(10)
-      }
-
-      const effectiveSellAmountBase = requestedSellAmount
-        .shiftedBy(sourceDecimal)
-        .integerValue(BigNumber.ROUND_FLOOR)
-        .toFixed(0)
-
-      return {
-        method: 'signed_transaction',
-        execution,
-        effectiveSellAmount: requestedSellAmount,
-        effectiveSellAmountBase,
-        valueWei: txValueWei.toString(10),
-        gasLimit: normalizedGasLimit
-      }
-    }
-
-    throw new Error(`Unsupported v3 signed_transaction kind "${primaryTx.kind}" for ${sourceAsset.chain}.`)
   }
 
   throw new Error(`Unsupported v3 execution method: ${execution.method}`)

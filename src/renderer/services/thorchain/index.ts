@@ -27,6 +27,7 @@ import { createTransactionTrackingService } from './transactionTracking'
 
 const {
   thornodeUrl$,
+  checkMemolessReference$,
   reloadThornodeUrl,
   getNodeInfos$,
   reloadNodeInfos,
@@ -70,6 +71,7 @@ const transactionTrackingService = createTransactionTrackingService(getTxStatus$
 
 export {
   thornodeUrl$,
+  checkMemolessReference$,
   reloadThornodeUrl,
   inboundAddressesShared$,
   reloadInboundAddresses,

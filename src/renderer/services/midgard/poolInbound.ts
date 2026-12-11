@@ -1,9 +1,35 @@
+import { ARBChain } from '@xchainjs/xchain-arbitrum'
+import { AVAXChain } from '@xchainjs/xchain-avax'
+import { BASEChain } from '@xchainjs/xchain-base'
+import { BSCChain } from '@xchainjs/xchain-bsc'
+import { ETHChain } from '@xchainjs/xchain-ethereum'
 import { Chain } from '@xchainjs/xchain-util'
 import { option as O } from 'fp-ts'
 
 import { PoolAddress } from './midgardTypes'
 
-const sameAddress = (left: string, right: string): boolean => left.trim().toLowerCase() === right.trim().toLowerCase()
+const CASE_INSENSITIVE_EVM_CHAINS: ReadonlySet<Chain> = new Set([
+  ETHChain,
+  BSCChain,
+  AVAXChain,
+  ARBChain,
+  BASEChain
+])
+
+/**
+ * Chain-aware address equality for vault/router consensus checks.
+ * Only EVM chains (EIP-55 hex) are compared case-insensitively; Base58 chains
+ * (Solana, XRP, TRON, legacy UTXO) and canonical Bech32 addresses are compared
+ * strictly case-sensitively so a case mutation on Solana Base58 can never pass.
+ */
+const sameAddress = (left: string, right: string, chain: Chain): boolean => {
+  const l = left.trim()
+  const r = right.trim()
+  if (CASE_INSENSITIVE_EVM_CHAINS.has(chain)) {
+    return l.toLowerCase() === r.toLowerCase()
+  }
+  return l === r
+}
 
 /** Blank router means this chain has none. */
 const routerAddress = (router: O.Option<string>): string | undefined => {
@@ -12,11 +38,11 @@ const routerAddress = (router: O.Option<string>): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined
 }
 
-const routersMatch = (left: O.Option<string>, right: O.Option<string>): boolean => {
+const routersMatch = (left: O.Option<string>, right: O.Option<string>, chain: Chain): boolean => {
   const submitted = routerAddress(left)
   const current = routerAddress(right)
   if (submitted === undefined || current === undefined) return submitted === current
-  return sameAddress(submitted, current)
+  return sameAddress(submitted, current, chain)
 }
 
 /**
@@ -35,8 +61,8 @@ export const poolInboundMismatch = (
   }
 
   const latest = current.value
-  const vaultMatches = sameAddress(submitted.address, latest.address)
-  const routerMatches = routersMatch(submitted.router, latest.router)
+  const vaultMatches = sameAddress(submitted.address, latest.address, chain)
+  const routerMatches = routersMatch(submitted.router, latest.router, chain)
   if (vaultMatches && routerMatches) return null
 
   const parts: string[] = []

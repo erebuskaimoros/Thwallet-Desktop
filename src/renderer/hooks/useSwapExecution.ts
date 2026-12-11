@@ -19,6 +19,7 @@ import BigNumber from 'bignumber.js'
 import { function as FP, option as O } from 'fp-ts'
 import { useObservableState } from 'observable-hooks'
 import * as Rx from 'rxjs'
+import * as RxOp from 'rxjs/operators'
 import { isTCYAsset, MAYAChain, THORChain } from '../../shared/utils/chainIds'
 
 import type { ExtendedQuoteSwap } from '../components/swap/Swap.types'
@@ -33,7 +34,12 @@ import {
 } from '../helpers/chainflipSwapHelper'
 import { sequenceTOption } from '../helpers/fpHelpers'
 import { createScopedLogger } from '../helpers/logger'
-import { applyStreamingToMemo, updateMemo, updateMemoWithFullAsset } from '../helpers/memoHelper'
+import {
+  applyStreamingToMemo,
+  assertZeroAffiliateSwapMemo,
+  updateMemo,
+  updateMemoWithFullAsset
+} from '../helpers/memoHelper'
 import { isBtcTaprootAddress } from '../helpers/protocolTradingHalt'
 import { poolAddressForQuote } from '../helpers/tradeQuote'
 import { INITIAL_SWAP_STATE } from '../services/chain/const'
@@ -160,14 +166,20 @@ export const useSwapExecution = ({
   const lastCFChannelRef = useRef<ChainflipDepositChannel | null>(null)
   const lastOneClickDepositAddressRef = useRef<string | null>(null)
   const v3SubmitGenRef = useRef<number>(0)
-  const v3InFlightRef = useRef<boolean>(false)
+  const v3InFlightGenRef = useRef<number | null>(null)
   const v3AbortRef = useRef<AbortController | null>(null)
 
+  const releaseV3Lock = useCallback((gen: number) => {
+    if (v3InFlightGenRef.current === gen) {
+      v3InFlightGenRef.current = null
+    }
+  }, [])
+
   const resetSwapState = useCallback(() => {
-    // Cancel any in-flight /v3/preview or /v3/commit so modal close / cancel / unmount
+    // Cancel any in-flight /v3/preview, /v3/commit, or signing subscription so modal close / cancel / unmount
     // can never broadcast a transaction after the user cancelled.
     v3SubmitGenRef.current += 1
-    v3InFlightRef.current = false
+    v3InFlightGenRef.current = null
     v3AbortRef.current?.abort()
     v3AbortRef.current = null
     rawResetSwapState()
@@ -176,7 +188,7 @@ export const useSwapExecution = ({
   useEffect(() => {
     return () => {
       v3SubmitGenRef.current += 1
-      v3InFlightRef.current = false
+      v3InFlightGenRef.current = null
       v3AbortRef.current?.abort()
       v3AbortRef.current = null
     }
@@ -396,16 +408,35 @@ export const useSwapExecution = ({
     ]
   )
 
+  const assertQuoteHasZeroAffiliateFee = useCallback((quote: ExtendedQuoteSwap) => {
+    const affBn = quote.fees?.affiliateFee?.baseAmount?.amount()
+    if (affBn && (!affBn.isFinite() || affBn.gt(0))) {
+      throw new Error('Refused to sign swap: unexpected affiliate fee on quote.')
+    }
+  }, [])
+
   const submitSwap = useCallback(() => {
     FP.pipe(
       swapParams,
       O.map((params) => {
+        try {
+          if (O.isSome(selectedQuote)) {
+            assertQuoteHasZeroAffiliateFee(selectedQuote.value)
+          }
+          assertZeroAffiliateSwapMemo(params.memo)
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : 'Refused to sign swap due to affiliate policy.'
+          logger.error('Direct swap blocked by zero-affiliate guard', error)
+          setSwapStartTime(Date.now())
+          subscribeSwapState(Rx.of({ swapTx: RD.failure({ errorId: ErrorId.SEND_TX, msg }) }))
+          return false
+        }
         setSwapStartTime(Date.now())
         subscribeSwapState(swap$(params))
         return true
       })
     )
-  }, [swapParams, subscribeSwapState, swap$])
+  }, [swapParams, selectedQuote, assertQuoteHasZeroAffiliateFee, subscribeSwapState, swap$])
 
   const publishCFSubmitFailure = useCallback(
     (error: unknown) => {
@@ -429,6 +460,12 @@ export const useSwapExecution = ({
     const quote = selectedQuote.value
     if (quote.protocol !== 'Chainflip') {
       const error = new Error('Selected quote is not a Chainflip route')
+      publishCFSubmitFailure(error)
+      throw error
+    }
+    try {
+      assertQuoteHasZeroAffiliateFee(quote)
+    } catch (error) {
       publishCFSubmitFailure(error)
       throw error
     }
@@ -508,6 +545,12 @@ export const useSwapExecution = ({
     const quote = selectedQuote.value
     if (quote.protocol !== 'OneClick') {
       const error = new Error('Selected quote is not a OneClick route')
+      publishOneClickSubmitFailure(error)
+      throw error
+    }
+    try {
+      assertQuoteHasZeroAffiliateFee(quote)
+    } catch (error) {
       publishOneClickSubmitFailure(error)
       throw error
     }
@@ -651,8 +694,8 @@ export const useSwapExecution = ({
   )
 
   const submitV3Swap = useCallback(async () => {
-    if (v3InFlightRef.current) {
-      logger.warn('Ignoring duplicate THORChain v3 swap submit while commit is already in flight')
+    if (v3InFlightGenRef.current !== null) {
+      logger.warn('Ignoring duplicate THORChain v3 swap submit while commit or signing is already in flight')
       return
     }
     if (O.isNone(v3SwapParams) || O.isNone(destinationAddress)) {
@@ -666,7 +709,7 @@ export const useSwapExecution = ({
     const destAddr = destinationAddress.value
 
     const submitGen = ++v3SubmitGenRef.current
-    v3InFlightRef.current = true
+    v3InFlightGenRef.current = submitGen
     const abortController = new AbortController()
     v3AbortRef.current = abortController
 
@@ -689,6 +732,7 @@ export const useSwapExecution = ({
 
     let previewRoute
     let committedRoute
+    let committedUuid: string
     try {
       const previewReq = buildV3PreviewRequest({
         v3Meta,
@@ -697,42 +741,43 @@ export const useSwapExecution = ({
         destinationAddress: destAddr
       })
       previewRoute = await thorchainV3Client.preview(previewReq, v3Meta.sessionId, abortController.signal)
-      if (isStale()) return
-
-      const previewToken = previewRoute.previewToken?.trim()
-      if (previewToken) {
-        const commitResp = await thorchainV3Client.commit({ previewToken }, v3Meta.sessionId, abortController.signal)
-        if (isStale()) return
-
-        const commitStatus = commitResp.status?.trim().toLowerCase()
-        const failedStatuses = new Set([
-          'failed',
-          'expired',
-          'rate_changed',
-          'refresh_required',
-          'provider_error',
-          'in_progress',
-          'rejected',
-          'cancelled'
-        ])
-        if (!commitStatus || failedStatuses.has(commitStatus)) {
-          throw new Error(`THORChain v3 /commit returned non-committed status "${commitResp.status ?? 'unknown'}"`)
-        }
-        committedRoute = mergeV3RouteWithCommit(previewRoute, commitResp)
-      } else if (previewRoute.execution) {
-        committedRoute = previewRoute
-      } else {
-        throw new Error('THORChain v3 /preview returned neither a previewToken nor executable instructions')
+      if (isStale()) {
+        releaseV3Lock(submitGen)
+        return
       }
+
+      // Strict commit gate (matching Android/iOS): require a non-empty previewToken,
+      // require /v3/commit to return status === "ok" and a non-empty order UUID, and
+      // only allow transfer finalization at commit.
+      const previewToken = previewRoute.previewToken?.trim()
+      if (!previewToken) {
+        throw new Error('THORChain v3 /preview did not return a previewToken required for /v3/commit.')
+      }
+
+      const commitResp = await thorchainV3Client.commit({ previewToken }, v3Meta.sessionId, abortController.signal)
+      if (isStale()) {
+        releaseV3Lock(submitGen)
+        return
+      }
+
+      const commitStatus = commitResp.status?.trim().toLowerCase()
+      const uuidFromCommit = commitResp.uuid?.trim()
+      if (commitStatus !== 'ok' || !uuidFromCommit) {
+        throw new Error(
+          `THORChain v3 /commit was not accepted (status="${commitResp.status ?? 'missing'}", uuid=${uuidFromCommit ? 'present' : 'missing'})`
+        )
+      }
+      committedUuid = uuidFromCommit
+      committedRoute = mergeV3RouteWithCommit(previewRoute, commitResp, v3Meta.provider)
     } catch (error) {
-      v3InFlightRef.current = false
+      releaseV3Lock(submitGen)
       if (isStale()) return
       publishV3SubmitFailure(error)
       throw error
     }
 
     if (isStale()) {
-      v3InFlightRef.current = false
+      releaseV3Lock(submitGen)
       return
     }
 
@@ -762,6 +807,7 @@ export const useSwapExecution = ({
         provider: v3Meta.provider,
         route: committedRoute,
         sourceAsset: params.asset,
+        targetAsset: v3Meta.targetAsset,
         sourceDecimal: params.amount.decimal,
         sender: params.sender,
         expectedDestination: destAddr,
@@ -772,13 +818,13 @@ export const useSwapExecution = ({
         slipTolerancePercent: v3Meta.slippage
       })
     } catch (error) {
-      v3InFlightRef.current = false
+      releaseV3Lock(submitGen)
       publishV3SubmitFailure(error)
       throw error
     }
 
     if (isStale()) {
-      v3InFlightRef.current = false
+      releaseV3Lock(submitGen)
       return
     }
 
@@ -786,14 +832,13 @@ export const useSwapExecution = ({
       lastOneClickDepositAddressRef.current = validated.execution.depositAddress.trim()
     }
 
-    const uuid = committedRoute.uuid?.trim() || undefined
-    v3InFlightRef.current = false
-
+    // Hold the generation-owned submit lock through signing/broadcast; release on terminal
+    // state or subscription teardown (cancel / reset / unmount).
     subscribeSwapState(
       swapV3$(
         {
           validated,
-          uuid,
+          uuid: committedUuid,
           asset: params.asset,
           amount: params.amount,
           walletType: params.walletType,
@@ -805,26 +850,31 @@ export const useSwapExecution = ({
           sendMax: params.sendMax
         },
         async (txHash, swapUuid) => {
-          try {
-            await thorchainV3Client.signed({ uuid: swapUuid, inboundTxHash: txHash }, v3Meta.sessionId)
-          } finally {
-            // Always register local /v3/track polling even if /v3/signed notification fails transiently
-            v3TrackingService.addTransaction({
-              uuid: swapUuid,
-              inboundTxHash: txHash,
-              provider: v3Meta.provider,
-              fromAsset: v3Meta.sellAssetId,
-              toAsset: v3Meta.buyAssetId,
-              amount: sellAmountDecimalStr
-            })
-          }
+          // Persist and begin /v3/track polling immediately upon broadcast, independent of /v3/signed
+          v3TrackingService.addTransaction({
+            uuid: swapUuid,
+            inboundTxHash: txHash,
+            provider: v3Meta.provider,
+            fromAsset: v3Meta.sellAssetId,
+            toAsset: v3Meta.buyAssetId,
+            amount: sellAmountDecimalStr
+          })
+          await thorchainV3Client.signed({ uuid: swapUuid, inboundTxHash: txHash }, v3Meta.sessionId)
         }
+      ).pipe(
+        RxOp.tap(({ swapTx }) => {
+          if (RD.isSuccess(swapTx) || RD.isFailure(swapTx)) {
+            releaseV3Lock(submitGen)
+          }
+        }),
+        RxOp.finalize(() => releaseV3Lock(submitGen))
       )
     )
   }, [
     v3SwapParams,
     destinationAddress,
     publishV3SubmitFailure,
+    releaseV3Lock,
     subscribeSwapState,
     thorchainV3Client,
     poolAddressThor,

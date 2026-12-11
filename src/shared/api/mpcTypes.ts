@@ -118,6 +118,7 @@ export type SendTransactionParams = {
   id?: string // Token identifier: denom (Cosmos), contract address (EVM), mint (Solana). Omit for native coins.
   approve?: { spender: string; amount: string } // ERC20 approve: SDK sets erc20ApprovePayload on keysign payload
   isDeposit?: boolean // Native chain deposit (MsgDeposit for THOR/MAYA). Receiver is ignored; uses sender as signer.
+  gasLimit?: string // Optional validated EVM gas limit override (base-10 integer string)
 }
 
 export type SendTransactionResult = {

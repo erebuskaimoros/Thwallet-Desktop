@@ -33,6 +33,7 @@ import {
   SelectedPricePoolAsset,
   Tx,
   TxType,
+  ValidateAndResolvePoolLD,
   ValidatePoolLD
 } from '../midgardTypes'
 
@@ -127,6 +128,7 @@ export type PoolsService = {
   priceRatio$: Rx.Observable<BigNumber>
   availableAssets$: PoolAssetsLD
   validatePool$: (poolAddresses: PoolAddress, chain: Chain) => ValidatePoolLD
+  validateAndResolvePool$: (poolAddresses: PoolAddress, chain: Chain) => ValidateAndResolvePoolLD
   poolsFilters$: Rx.Observable<Record<string, O.Option<PoolFilter>>>
   setPoolsFilter: (poolKey: PoolType, filter: O.Option<PoolFilter>) => void
   outboundAssetFeeByChain$: (chain: Chain) => PoolFeeLD

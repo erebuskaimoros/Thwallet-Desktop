@@ -654,7 +654,7 @@ export function registerMpcIpcHandlers(ipcMain: Pick<IpcMain, 'handle'>): void {
   ipcMain.handle(MpcIPCMessages.MPC_SEND_TX, async (_event, params: SendTransactionParams) => {
     let heartbeat: ReturnType<typeof setInterval> | undefined
     let controller: AbortController | undefined
-    const { vaultId, chain, receiver, amount, memo, decimals, ticker, id, approve, isDeposit } = params
+    const { vaultId, chain, receiver, amount, memo, decimals, ticker, id, approve, isDeposit, gasLimit } = params
 
     try {
       const sdk = getSDK()
@@ -785,6 +785,15 @@ export function registerMpcIpcHandlers(ipcMain: Pick<IpcMain, 'handle'>): void {
       if (isZeroAmountContractCall) {
         keysignPayload.toAmount = '0'
         log.info(`[MPC IPC] Overrode toAmount to "0" (zero-amount contract call)`)
+      }
+
+      // Honor validated EVM gasLimit override when provided (e.g. contract call routes).
+      if (gasLimit && /^\d+$/.test(gasLimit)) {
+        const bs = keysignPayload.blockchainSpecific
+        if (bs.case === 'ethereumSpecific') {
+          bs.value.gasLimit = gasLimit
+          log.info(`[MPC IPC] Applied validated EVM gasLimit override`, { chain, gasLimit })
+        }
       }
 
       // Step 4: Extract message hashes

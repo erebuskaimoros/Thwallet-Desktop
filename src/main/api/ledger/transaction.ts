@@ -135,7 +135,8 @@ const evmChainDeposit = async (
     evmHDMode: params.hdMode,
     apiKey: params.apiKey,
     evmRpcUrl: params.evmRpcUrl,
-    gasMultiplier: (params.gasMultiplier ?? 1) as GasMultiplier
+    gasMultiplier: (params.gasMultiplier ?? 1) as GasMultiplier,
+    expiry: params.expiry
   })
 }
 
@@ -430,7 +431,8 @@ export const deposit = async ({
   hdMode,
   apiKey,
   evmRpcUrl,
-  gasMultiplier
+  gasMultiplier,
+  expiry
 }: IPCLedgerDepositTxParams): Promise<E.Either<LedgerError, TxHash>> => {
   if (!isSupportedChain(chain) || unsupportedChains.includes(chain)) {
     return E.left({
@@ -467,7 +469,8 @@ export const deposit = async ({
       hdMode,
       apiKey,
       evmRpcUrl,
-      gasMultiplier
+      gasMultiplier,
+      expiry
     })
   } catch (error) {
     return E.left({

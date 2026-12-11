@@ -204,6 +204,7 @@ export const TradingPanel = ({
   } = useWalletContext()
   const keystore = useObservableState(keystoreState$, O.none)
   const appWalletState = useObservableState(appWalletService.appWalletState$)
+  const standaloneLedgerState = useObservableState(appWalletService.standaloneLedgerService.standaloneLedgerState$)
   // Wallet is present for keystore, ledger, or vultisig sessions
   const hasWallet =
     hasImportedKeystore(keystore) ||
@@ -882,7 +883,22 @@ export const TradingPanel = ({
   })
 
   // ── Hook 6: ERC20 Approval ────────────────────────────────────────────
-  const needsApproval = useMemo(() => (sourceAsset ? isEvmChainToken(sourceAsset) : false), [sourceAsset])
+  const needsApproval = useMemo(() => {
+    if (!sourceAsset || !isEvmChainToken(sourceAsset)) return false
+    if (O.isSome(selectedQuote)) {
+      const q = selectedQuote.value
+      const v3Provider = q.v3Meta?.provider?.toUpperCase()
+      if (
+        q.protocol === 'Chainflip' ||
+        q.protocol === 'OneClick' ||
+        v3Provider === 'NEAR' ||
+        v3Provider === 'THORCHAIN_MEMOLESS'
+      ) {
+        return false
+      }
+    }
+    return true
+  }, [sourceAsset, selectedQuote])
 
   const oApproveParams = useMemo(() => {
     if (!needsApproval || !sourceAsset) return O.none
@@ -900,8 +916,31 @@ export const TradingPanel = ({
           return O.none
         }
 
+        // Resolve actual signing metadata from the selected source wallet (supporting non-zero
+        // keystore accounts/indices and standalone Ledger HD modes — never hardcode 0/0/'default').
+        const wb = O.toUndefined(sourceWalletBalance)
+        const ledgerAddr =
+          appWalletState && isStandaloneLedgerMode(appWalletState) ? standaloneLedgerState?.address : undefined
+        const fromAddress =
+          ledgerAddr?.address ??
+          wb?.walletAddress ??
+          FP.pipe(
+            oSourceWalletAddress,
+            O.getOrElse(() => '')
+          )
+        const walletType = wb?.walletType ?? sourceWalletType
+        const walletAccount = ledgerAddr?.walletAccount ?? wb?.walletAccount ?? 0
+        const walletIndex = ledgerAddr?.walletIndex ?? wb?.walletIndex ?? 0
+        const hdMode = ledgerAddr?.hdMode ?? wb?.hdMode ?? ('default' as const)
+        const contractAddress = sourceAsset.symbol.split('-')[1] ?? ''
+
         const oPoolAddr = quote.protocol === 'Mayachain' ? poolAddressMaya : poolAddressThor
-        if (v3Provider === 'THORCHAIN' || v3Provider === 'MAYACHAIN') {
+
+        // Security: for v3 routes only allow verified live consensus THOR/Maya routers and cap approval amount.
+        if (quote.v3Meta) {
+          if (v3Provider !== 'THORCHAIN' && v3Provider !== 'MAYACHAIN') {
+            return O.none
+          }
           return FP.pipe(
             oPoolAddr,
             O.chain((poolAddr) =>
@@ -916,16 +955,14 @@ export const TradingPanel = ({
                   }
                   return O.some({
                     network,
-                    contractAddress: sourceAsset.symbol.split('-')[1] ?? '',
+                    contractAddress,
                     spenderAddress: consensusRouter,
-                    fromAddress: FP.pipe(
-                      oSourceWalletAddress,
-                      O.getOrElse(() => '')
-                    ),
-                    walletType: sourceWalletType,
-                    walletAccount: 0,
-                    walletIndex: 0,
-                    hdMode: 'default' as const
+                    fromAddress,
+                    walletType,
+                    walletAccount,
+                    walletIndex,
+                    hdMode,
+                    amount: amountToSwap
                   })
                 })
               )
@@ -933,22 +970,6 @@ export const TradingPanel = ({
           )
         }
 
-        if (quote.v3Meta?.approvalSpender) {
-          return O.some({
-            network,
-            contractAddress: sourceAsset.symbol.split('-')[1] ?? '',
-            spenderAddress: quote.v3Meta.approvalSpender,
-            fromAddress: FP.pipe(
-              oSourceWalletAddress,
-              O.getOrElse(() => '')
-            ),
-            walletType: sourceWalletType,
-            walletAccount: 0,
-            walletIndex: 0,
-            hdMode: 'default' as const,
-            amount: amountToSwap
-          })
-        }
         return FP.pipe(
           oPoolAddr,
           O.chain((poolAddr) => {
@@ -960,16 +981,13 @@ export const TradingPanel = ({
                 )
             return O.some({
               network,
-              contractAddress: sourceAsset.symbol.split('-')[1] ?? '',
+              contractAddress,
               spenderAddress,
-              fromAddress: FP.pipe(
-                oSourceWalletAddress,
-                O.getOrElse(() => '')
-              ),
-              walletType: sourceWalletType,
-              walletAccount: 0,
-              walletIndex: 0,
-              hdMode: 'default' as const
+              fromAddress,
+              walletType,
+              walletAccount,
+              walletIndex,
+              hdMode
             })
           })
         )
@@ -977,14 +995,17 @@ export const TradingPanel = ({
     )
   }, [
     amountToSwap,
+    appWalletState,
     needsApproval,
-    sourceAsset,
-    selectedQuote,
-    poolAddressThor,
-    poolAddressMaya,
     network,
     oSourceWalletAddress,
-    sourceWalletType
+    poolAddressMaya,
+    poolAddressThor,
+    selectedQuote,
+    sourceAsset,
+    sourceWalletBalance,
+    sourceWalletType,
+    standaloneLedgerState?.address
   ])
 
   const { isApprovedState, awaitingConfirmation, submitApproveTx, resetApproval } = useERC20Approval({

@@ -34,6 +34,7 @@ import {
   PoolAssetDetailsLD,
   SelectedPricePoolAsset,
   PoolAddressesLD,
+  ValidateAndResolvePoolLD,
   ValidatePoolLD,
   PoolAddress$,
   PoolAddressLD,
@@ -634,14 +635,16 @@ const createPoolsService = ({
   )
 
   /**
-   * Validates pool address
-   *
-   * @param poolAddress Pool address to validate
-   * @param chain Chain of pool to validate
+   * Validates pool address against fresh live inbound consensus and resolves the
+   * verified live consensus `PoolAddress` so callers dispatch to consensus addresses.
    */
-  const validatePool$ = (poolAddress: PoolAddress, chain: Chain): ValidatePoolLD =>
+  const validateAndResolvePool$ = (poolAddress: PoolAddress, chain: Chain): ValidateAndResolvePoolLD =>
     FP.pipe(
-      poolAddresses$(),
+      poolAddresses$().pipe(
+        RxOp.filter((rd): boolean => RD.isSuccess(rd) || RD.isFailure(rd)),
+        RxOp.take(1),
+        RxOp.startWith<RD.RemoteData<Error, PoolAddresses>>(RD.pending)
+      ),
       liveData.chain((poolAddresses): PoolAddressesLD =>
         FP.pipe(
           poolAddresses,
@@ -660,7 +663,10 @@ const createPoolsService = ({
       liveData.map((addresses) => getPoolAddressesByChain(addresses, chain)),
       liveData.chain((oAddresses) => {
         const mismatch = poolInboundMismatch(poolAddress, oAddresses, chain)
-        return mismatch ? Rx.of(RD.failure(Error(mismatch))) : Rx.of(RD.success(true))
+        if (mismatch || O.isNone(oAddresses)) {
+          return Rx.of(RD.failure(Error(mismatch ?? `No current ${chain} inbound address. Refresh and try again.`)))
+        }
+        return Rx.of(RD.success(oAddresses.value))
       }),
       liveData.mapLeft((error) => ({
         errorId: ErrorId.VALIDATE_POOL,
@@ -674,6 +680,18 @@ const createPoolsService = ({
           })
         )
       )
+    )
+
+  /**
+   * Validates pool address
+   *
+   * @param poolAddress Pool address to validate
+   * @param chain Chain of pool to validate
+   */
+  const validatePool$ = (poolAddress: PoolAddress, chain: Chain): ValidatePoolLD =>
+    FP.pipe(
+      validateAndResolvePool$(poolAddress, chain),
+      liveData.map(() => true)
     )
 
   // Factory to get pool stats detail from Midgard
@@ -937,6 +955,7 @@ const createPoolsService = ({
     priceRatio$,
     availableAssets$,
     validatePool$,
+    validateAndResolvePool$,
     poolsFilters$,
     setPoolsFilter,
     outboundAssetFeeByChain$,

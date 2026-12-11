@@ -161,7 +161,15 @@ export const createVultisigEvmPoolTx = (
                           ? getAddress(getContractAddressFromAsset(params.asset as TokenAsset))
                           : ZeroAddress
 
-                        const expiration = blockTime + DEPOSIT_EXPIRATION_OFFSET
+                        const defaultExpiration = blockTime + DEPOSIT_EXPIRATION_OFFSET
+                        if (params.expiry !== undefined) {
+                          const nowSec = Math.floor(Date.now() / 1000)
+                          if (nowSec >= params.expiry || blockTime >= params.expiry) {
+                            throw new Error('Swap deposit deadline expired before signing. Please refresh the quote.')
+                          }
+                        }
+                        const expiration =
+                          params.expiry !== undefined ? Math.min(defaultExpiration, params.expiry) : defaultExpiration
                         const depositParams = [
                           params.recipient,
                           checkSummedContractAddress,
@@ -351,7 +359,8 @@ export const createVultisigEvmContractCallTx = (
                 amount: params.valueWei || '0',
                 memo: params.data, // 0x-prefixed calldata → SDK puts in tx data field
                 decimals: nativeAsset.decimal,
-                ticker: nativeAsset.asset.ticker
+                ticker: nativeAsset.asset.ticker,
+                ...(params.gasLimit ? { gasLimit: params.gasLimit } : {})
               }
 
               logger.info(`${chainName} contract call tx via Vultisig SDK pipeline`, {

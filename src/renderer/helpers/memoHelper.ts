@@ -272,6 +272,33 @@ export const updateMemo = (memo: string, _network: Network): string => {
 }
 
 /**
+ * Checks whether a THORChain/MAYAChain swap memo (`=`, `swap`, `s`) carries any
+ * affiliate name or non-zero affiliate bps in fields 5–6 (`=:ASSET:DEST:LIM:AFFILIATE:BPS`).
+ */
+export const hasSwapMemoAffiliate = (memo: string): boolean => {
+  const trimmed = memo.trim()
+  if (!trimmed) return false
+  const parts = trimmed.split(DELIMITER)
+  const fn = parts[0]?.trim().toLowerCase() ?? ''
+  if (fn !== 'swap' && fn !== '=' && fn !== 's') return false
+  const affiliateField = parts[4]?.trim() ?? ''
+  const bpsField = parts[5]?.trim() ?? ''
+  if (affiliateField.length > 0) return true
+  if (bpsField.length > 0 && bpsField !== '0') return true
+  return false
+}
+
+/**
+ * Throws if a swap memo carries any affiliate name or non-zero affiliate bps.
+ * Used as an execution-time zero-affiliate safety boundary on direct swaps.
+ */
+export const assertZeroAffiliateSwapMemo = (memo: string): void => {
+  if (hasSwapMemoAffiliate(memo)) {
+    throw new Error('Refused to sign swap: unexpected affiliate fee in swap memo.')
+  }
+}
+
+/**
  * Memo to leave
  *
  * @param thorAddress THOR address to leave from

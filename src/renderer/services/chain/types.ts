@@ -113,6 +113,8 @@ export type SendTxParams = {
   allowOwnerOffCurve?: boolean
   destinationTag?: number
   sendMax?: boolean
+  /** When true, never reduce transfer amount for fees (required for committed/memoless transfers). */
+  exactAmount?: boolean
   selectedUtxos?: UTXO[]
   utxoSelectionPreferences?: UtxoSelectionPreferences
   /**
@@ -131,6 +133,8 @@ export type SendTxParams = {
 export type SendPoolTxParams = SendTxParams & {
   router: O.Option<Address>
   protocol: Chain
+  /** Optional validated deposit expiry (Unix seconds); caps EVM depositWithExpiry deadline. */
+  expiry?: number
 }
 
 export type LedgerAddressParams = { chain: Chain; network: Network }

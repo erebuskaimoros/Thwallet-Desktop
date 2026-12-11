@@ -1084,20 +1084,26 @@ export const Swap = ({
                 )
               : O.none
 
-        // Security: never blindly grant unlimited ERC-20 approval to an unverified `/v3/rate` spender.
-        // For THORChain / MAYAChain v3 routes, require consensus router match when both are present;
-        // for any non-vault v3 spender, cap approval to the exact swap amount.
+        // Security: never grant ERC-20 approval to an unverified `/v3/rate` spender.
+        // For THORChain / MAYAChain v3 routes, require live consensus router and match
+        // against `approvalSpender` when both exist, capping approval to the exact swap amount.
+        // Reject any other v3 provider spender fail-closed.
         let oRouterAddress: O.Option<Address>
         let cappedAmount: BaseAmount | undefined
-        if (v3Provider === 'THORCHAIN' || v3Provider === 'MAYACHAIN') {
-          if (protocol.v3Meta?.approvalSpender && O.isSome(cachedRouter)) {
-            if (protocol.v3Meta.approvalSpender.toLowerCase() !== cachedRouter.value.toLowerCase()) {
-              return O.none
-            }
+        if (protocol.v3Meta) {
+          if (v3Provider !== 'THORCHAIN' && v3Provider !== 'MAYACHAIN') {
+            return O.none
+          }
+          if (O.isNone(cachedRouter)) {
+            return O.none
+          }
+          if (
+            protocol.v3Meta.approvalSpender &&
+            protocol.v3Meta.approvalSpender.toLowerCase() !== cachedRouter.value.toLowerCase()
+          ) {
+            return O.none
           }
           oRouterAddress = cachedRouter
-        } else if (protocol.v3Meta?.approvalSpender) {
-          oRouterAddress = O.some(protocol.v3Meta.approvalSpender)
           cappedAmount = amountToSwap
         } else {
           oRouterAddress = protocol.router ? O.some(protocol.router) : cachedRouter

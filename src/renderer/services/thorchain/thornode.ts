@@ -52,6 +52,7 @@ import { sequenceTOption } from '../../helpers/fpHelpers'
 import { parseMimir } from '../../helpers/mimirLookup'
 import { HALT_REQUEST_TIMEOUT_MS, withTimeout } from '../../helpers/requestTimeout'
 import { LiveData, liveData } from '../../helpers/rx/liveData'
+import type { MemolessReferencePreflightResponse } from '../thorchainV3/validation'
 import { preserveSuccessUntil } from '../../helpers/rx/preserveSuccess'
 import { triggerStream } from '../../helpers/stateHelper'
 import { Network$ } from '../app/types'
@@ -743,8 +744,43 @@ export const createThornodeService$ = (network$: Network$, clientUrl$: ClientUrl
       RxOp.startWith(RD.pending)
     )
 
+  /**
+   * Live THORNode memoless reference preflight: `GET /thorchain/memo/check/{asset}/{amount1e8}`.
+   * Uses the configured multi-base THORNode API list and resolves a single terminal emission.
+   */
+  const checkMemolessReference$ = (
+    asset: string,
+    amount1e8: string
+  ): LiveData<Error, MemolessReferencePreflightResponse> =>
+    requestThornodeApi$<MemolessReferencePreflightResponse>(async (basePath) => {
+      const normalizedBase = basePath.replace(/\/+$/, '')
+      const url = `${normalizedBase}/thorchain/memo/check/${encodeURIComponent(asset)}/${encodeURIComponent(amount1e8)}`
+      const response = await withTimeout(
+        fetch(url, {
+          headers: { Accept: 'application/json' },
+          signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(10_000) : undefined
+        }),
+        10_000,
+        'THORNode memoless reference check'
+      )
+      const bodyText = await response.text().catch(() => '')
+      if (!response.ok) {
+        throw new Error(`THORNode memoless reference check failed (${response.status}): ${bodyText || response.statusText}`)
+      }
+      const parsed = JSON.parse(bodyText) as MemolessReferencePreflightResponse
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.available !== 'boolean') {
+        throw new Error('THORNode memoless reference check returned an invalid response payload.')
+      }
+      return parsed
+    }).pipe(
+      RxOp.filter((rd) => RD.isSuccess(rd) || RD.isFailure(rd)),
+      RxOp.take(1),
+      RxOp.startWith(RD.pending)
+    )
+
   return {
     thornodeUrl$,
+    checkMemolessReference$,
     reloadThornodeUrl,
     getNodeInfos$,
     reloadNodeInfos,

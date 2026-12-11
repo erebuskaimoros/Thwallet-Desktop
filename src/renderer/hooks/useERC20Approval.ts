@@ -88,25 +88,34 @@ export const useERC20Approval = ({
         (params) => {
           setIsApprovedState(RD.pending)
 
-          const sub = isApprovedERC20Token$({
+          let settled = false
+          let sub: Subscription | null = null
+          sub = isApprovedERC20Token$({
             contractAddress: params.contractAddress,
             spenderAddress: params.spenderAddress,
-            fromAddress: params.fromAddress
+            fromAddress: params.fromAddress,
+            ...(params.amount !== undefined ? { amount: params.amount } : {})
           }).subscribe((rd) => {
             if (RD.isSuccess(rd) || RD.isFailure(rd)) {
+              settled = true
               if (checkTimeoutRef.current) clearTimeout(checkTimeoutRef.current)
               checkTimeoutRef.current = null
               setIsApprovedState(rd)
-              sub.unsubscribe()
+              sub?.unsubscribe()
               checkSubRef.current = null
             }
           })
+
+          if (settled) {
+            sub.unsubscribe()
+            return () => undefined
+          }
 
           checkSubRef.current = sub
 
           // Timeout guard
           checkTimeoutRef.current = setTimeout(() => {
-            sub.unsubscribe()
+            sub?.unsubscribe()
             checkSubRef.current = null
             checkTimeoutRef.current = null
             setIsApprovedState(RD.initial)
@@ -127,7 +136,7 @@ export const useERC20Approval = ({
   const submitApproveTx = useCallback(() => {
     FP.pipe(
       oApproveParams,
-      O.map(({ walletAccount, walletIndex, walletType, hdMode, contractAddress, spenderAddress, fromAddress }) =>
+      O.map(({ walletAccount, walletIndex, walletType, hdMode, contractAddress, spenderAddress, fromAddress, amount }) =>
         subscribeApproveState(
           approveERC20Token$({
             network,
@@ -137,7 +146,8 @@ export const useERC20Approval = ({
             walletAccount,
             walletIndex,
             hdMode,
-            walletType
+            walletType,
+            ...(amount !== undefined ? { amount } : {})
           })
         )
       )
@@ -174,25 +184,33 @@ export const useERC20Approval = ({
         if (cancelled) return
 
         const result = await new Promise<IsApprovedRD>((resolve) => {
+          let pollSettled = false
+          let sub: Subscription | null = null
           const timeout = setTimeout(() => {
-            sub.unsubscribe()
+            sub?.unsubscribe()
             resolve(RD.initial)
           }, CHECK_TIMEOUT)
 
-          const sub = isApprovedERC20Token$({
+          sub = isApprovedERC20Token$({
             contractAddress: pollParams.contractAddress,
             spenderAddress: pollParams.spenderAddress,
-            fromAddress: pollParams.fromAddress
+            fromAddress: pollParams.fromAddress,
+            ...(pollParams.amount !== undefined ? { amount: pollParams.amount } : {})
           }).subscribe((rd) => {
             if (RD.isSuccess(rd) || RD.isFailure(rd)) {
+              pollSettled = true
               clearTimeout(timeout)
-              sub.unsubscribe()
+              sub?.unsubscribe()
               resolve(rd)
             }
           })
 
-          // Store subscription so cleanup can unsubscribe it
-          activeSubRef.current = sub
+          if (pollSettled) {
+            sub.unsubscribe()
+          } else {
+            // Store subscription so cleanup can unsubscribe it
+            activeSubRef.current = sub
+          }
         })
 
         if (cancelled) return

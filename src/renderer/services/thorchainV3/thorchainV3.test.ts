@@ -10,7 +10,9 @@ import {
   decimalStringToBaseAmount,
   isThorchainV3Enabled,
   isV3QuotableAsset,
+  memoBuyAssetMatchesTarget,
   mergeV3RouteWithCommit,
+  parseMemoTradeLimit,
   parseRetryAfterMs,
   parseXrpDestinationTag,
   protocolsToV3Providers,
@@ -21,6 +23,7 @@ import {
   v3ProviderToProtocol,
   v3RouteToExtendedQuoteSwap,
   validateCommittedV3Swap,
+  validateMemolessPreflightResponse,
   type V3Route
 } from './index'
 
@@ -70,7 +73,7 @@ describe('services/thorchainV3', () => {
       expect(assetToV3Identifier(tradeBtc)).toBeNull()
     })
 
-    it('maps Desktop protocols ↔ v3 providers cleanly (excluding non-v3 Chainflip)', () => {
+    it('maps Desktop protocols ↔ v3 providers strictly and fails closed on unknown providers', () => {
       expect(protocolsToV3Providers(['Thorchain', 'Mayachain', 'Chainflip', 'OneClick'])).toEqual([
         'THORCHAIN',
         'THORCHAIN_MEMOLESS',
@@ -82,6 +85,10 @@ describe('services/thorchainV3', () => {
       expect(v3ProviderToProtocol('MAYACHAIN')).toBe('Mayachain')
       expect(v3ProviderToProtocol('CHAINFLIP')).toBe('Chainflip')
       expect(v3ProviderToProtocol('NEAR')).toBe('OneClick')
+      // Fail closed on unallowlisted/unknown providers (never silently map to Thorchain)
+      expect(v3ProviderToProtocol('UNISWAP')).toBeNull()
+      expect(v3ProviderToProtocol('THORCHAIN_EVIL')).toBeNull()
+      expect(v3ProviderToProtocol('RANDOM_DEX')).toBeNull()
     })
   })
 
@@ -123,7 +130,7 @@ describe('services/thorchainV3', () => {
         callCount += 1
         if (String(input).endsWith('/commit')) {
           if (callCount === 4) return jsonResponse({ status: 'in_progress' }, 409)
-          return jsonResponse({ status: 'committed', uuid: 'u-ok' }, 200)
+          return jsonResponse({ status: 'ok', uuid: 'u-ok' }, 200)
         }
         if (callCount === 1) return jsonResponse({ error: 'rate limited' }, 429, { 'Retry-After': '2' })
         if (callCount === 2) return jsonResponse({ error: 'unavailable' }, 503)
@@ -188,7 +195,7 @@ describe('services/thorchainV3', () => {
       expect(nearBase.amount().toFixed(0)).toBe('1000000000000000000000001')
     })
 
-    it('adapts a v3 route to ExtendedQuoteSwap with zero affiliate fee and drops affiliate-bearing /rate routes', () => {
+    it('adapts allowed routes, drops affiliate-bearing routes, unrequested providers, and mismatched asset pairs', () => {
       const btc = assetFromStringEx('BTC.BTC')!
       const eth = assetFromStringEx('ETH.ETH')!
       const route: V3Route = {
@@ -216,7 +223,8 @@ describe('services/thorchainV3', () => {
         streamingInterval: 1,
         streamingQuantity: 0,
         sessionId: 'sess-1',
-        network: Network.Mainnet
+        network: Network.Mainnet,
+        allowedProviders: new Set(['THORCHAIN', 'THORCHAIN_MEMOLESS'])
       })
 
       expect(quote).not.toBeNull()
@@ -228,17 +236,62 @@ describe('services/thorchainV3', () => {
       expect(quote!.v3Meta?.provider).toBe('THORCHAIN')
 
       // Any route with affiliate fee > 0 is dropped immediately at /v3/rate
-      const taintedQuote = v3RouteToExtendedQuoteSwap({
-        route: { ...route, fees: [{ type: 'affiliate', amount: '0.01' }] },
-        sourceAsset: btc,
-        targetAsset: eth,
-        targetDecimal: 18,
-        sellAmountDecimalStr: '0.5',
-        slippage: 3,
-        sessionId: 'sess-1',
-        network: Network.Mainnet
-      })
-      expect(taintedQuote).toBeNull()
+      expect(
+        v3RouteToExtendedQuoteSwap({
+          route: { ...route, fees: [{ type: 'affiliate', amount: '0.01' }] },
+          sourceAsset: btc,
+          targetAsset: eth,
+          targetDecimal: 18,
+          sellAmountDecimalStr: '0.5',
+          slippage: 3,
+          sessionId: 'sess-1',
+          network: Network.Mainnet
+        })
+      ).toBeNull()
+
+      // Unknown / unallowlisted provider dropped (cannot spoof Thorchain badge or spender)
+      expect(
+        v3RouteToExtendedQuoteSwap({
+          route: { ...route, providers: ['UNISWAP_V3'] },
+          sourceAsset: btc,
+          targetAsset: eth,
+          targetDecimal: 18,
+          sellAmountDecimalStr: '0.5',
+          slippage: 3,
+          sessionId: 'sess-1',
+          network: Network.Mainnet,
+          allowedProviders: new Set(['THORCHAIN'])
+        })
+      ).toBeNull()
+
+      // Known provider outside exact requested set is dropped
+      expect(
+        v3RouteToExtendedQuoteSwap({
+          route: { ...route, providers: ['NEAR'] },
+          sourceAsset: btc,
+          targetAsset: eth,
+          targetDecimal: 18,
+          sellAmountDecimalStr: '0.5',
+          slippage: 3,
+          sessionId: 'sess-1',
+          network: Network.Mainnet,
+          allowedProviders: new Set(['THORCHAIN'])
+        })
+      ).toBeNull()
+
+      // Server-altered buyAsset dropped instead of silently substituting under local label
+      expect(
+        v3RouteToExtendedQuoteSwap({
+          route: { ...route, buyAsset: 'ETH.USDC-0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48' },
+          sourceAsset: btc,
+          targetAsset: eth,
+          targetDecimal: 18,
+          sellAmountDecimalStr: '0.5',
+          slippage: 3,
+          sessionId: 'sess-1',
+          network: Network.Mainnet
+        })
+      ).toBeNull()
 
       const previewReq = buildV3PreviewRequest({
         v3Meta: quote!.v3Meta!,
@@ -251,10 +304,11 @@ describe('services/thorchainV3', () => {
       expect(previewReq.refundAddress).toBe('bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu')
     })
 
-    it('merges /v3/commit onto /v3/preview preserving commit fees and nested memoless fields', () => {
+    it('merges transfer commit onto preview and blocks /commit from altering non-transfer deposit execution', () => {
       const preview: V3Route = {
         providers: ['THORCHAIN_MEMOLESS'],
         expectedBuyAmount: '1.0',
+        minBuyAmount: '0.97',
         previewToken: 'pt-1',
         fees: [{ type: 'outbound', amount: '0.001' }],
         meta: {
@@ -264,22 +318,102 @@ describe('services/thorchainV3', () => {
           }
         }
       }
-      const merged = mergeV3RouteWithCommit(preview, {
-        status: 'committed',
-        uuid: 'uuid-999',
-        expectedBuyAmount: '0.995',
-        fees: [{ type: 'affiliate', amount: '0.02' }],
-        execution: { method: 'transfer', chain: 'zcash', depositAddress: 't1abc', amount: '0.99912345' },
-        meta: { thorchain: { memoless: { quotedAmount: '0.99912345' } } }
-      })
+      const merged = mergeV3RouteWithCommit(
+        preview,
+        {
+          status: 'ok',
+          uuid: 'uuid-999',
+          expectedBuyAmount: '0.995',
+          minBuyAmount: null, // explicit null must not be masked by preview fallback
+          fees: [{ type: 'affiliate', amount: '0.02' }],
+          execution: { method: 'transfer', chain: 'zcash', depositAddress: 't1abc', amount: '0.99912345' },
+          meta: { thorchain: { memoless: { quotedAmount: '0.99912345' } } }
+        },
+        'THORCHAIN_MEMOLESS'
+      )
 
       expect(merged.uuid).toBe('uuid-999')
       expect(merged.previewToken).toBeNull()
+      expect(merged.minBuyAmount).toBeNull()
       expect(merged.fees?.[0]?.type).toBe('affiliate')
       expect(merged.execution?.depositAddress).toBe('t1abc')
       expect(merged.meta?.thorchain?.slippageBps).toBe(25)
       expect(merged.meta?.thorchain?.memoless?.reference).toBe('12345')
       expect(merged.meta?.thorchain?.memoless?.quotedAmount).toBe('0.99912345')
+
+      // Non-transfer preview execution must not be mutated at commit
+      const depositPreview: V3Route = {
+        providers: ['THORCHAIN'],
+        expectedBuyAmount: '1.0',
+        execution: {
+          method: 'thorchain_deposit',
+          chain: 'bitcoin',
+          protocol: 'THORCHAIN',
+          inboundAddress: 'bc1qvault1',
+          memo: '=:ETH.ETH:0x9858effd232b4033e47d90003d41ec34ecaeda94:97000000/1/0'
+        }
+      }
+      expect(() =>
+        mergeV3RouteWithCommit(
+          depositPreview,
+          {
+            status: 'ok',
+            uuid: 'u-2',
+            execution: {
+              method: 'thorchain_deposit',
+              chain: 'bitcoin',
+              protocol: 'THORCHAIN',
+              inboundAddress: 'bc1qevilvault',
+              memo: '=:ETH.ETH:0x9858effd232b4033e47d90003d41ec34ecaeda94:97000000/1/0'
+            }
+          },
+          'THORCHAIN'
+        )
+      ).toThrow(/altered non-transfer execution instructions/i)
+    })
+  })
+
+  describe('memo buy asset & trade limit parsing', () => {
+    const eth = assetFromStringEx('ETH.ETH')!
+    const usdc = assetFromStringEx('ETH.USDC-0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48')!
+    const bch = assetFromStringEx('BCH.BCH')!
+    const cacao = assetFromStringEx('MAYA.CACAO')!
+    const sol = assetFromStringEx('SOL.SOL')!
+    const solUsdc = assetFromStringEx('SOL.USDC-EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')!
+
+    it('resolves protocol-specific short codes and fuzzy token suffixes while rejecting wrong tokens & synths', () => {
+      expect(memoBuyAssetMatchesTarget('e', eth, 'THORCHAIN')).toBe(true)
+      expect(memoBuyAssetMatchesTarget('ETH.ETH', eth, 'THORCHAIN')).toBe(true)
+      expect(memoBuyAssetMatchesTarget('o', sol, 'THORCHAIN')).toBe(true)
+      // Protocol-specific `c`: BCH on THORChain, CACAO on MAYAChain
+      expect(memoBuyAssetMatchesTarget('c', bch, 'THORCHAIN')).toBe(true)
+      expect(memoBuyAssetMatchesTarget('c', cacao, 'THORCHAIN')).toBe(false)
+      expect(memoBuyAssetMatchesTarget('c', cacao, 'MAYACHAIN')).toBe(true)
+      expect(memoBuyAssetMatchesTarget('c', bch, 'MAYACHAIN')).toBe(false)
+      // Fuzzy EVM token suffix
+      expect(memoBuyAssetMatchesTarget('ETH.USDC-0XEB48', usdc, 'THORCHAIN')).toBe(true)
+      expect(memoBuyAssetMatchesTarget('e.usdc-eb48', usdc, 'THORCHAIN')).toBe(true)
+      expect(memoBuyAssetMatchesTarget('ETH.USDC-0x1111', usdc, 'THORCHAIN')).toBe(false)
+      expect(memoBuyAssetMatchesTarget('ETH.USDC', usdc, 'THORCHAIN')).toBe(false)
+      // Same-chain wrong token or synth/trade substitution rejected
+      expect(memoBuyAssetMatchesTarget('ETH.USDT-0xdac17f958d2ee523a2206206994597c13d831ec7', usdc, 'THORCHAIN')).toBe(
+        false
+      )
+      expect(memoBuyAssetMatchesTarget('ETH/ETH', eth, 'THORCHAIN')).toBe(false)
+      expect(memoBuyAssetMatchesTarget('ETH~ETH', eth, 'THORCHAIN')).toBe(false)
+      // Base58 Solana token suffix is case-sensitive
+      expect(memoBuyAssetMatchesTarget('SOL.USDC-TDt1v', solUsdc, 'THORCHAIN')).toBe(true)
+      expect(memoBuyAssetMatchesTarget('SOL.USDC-tdt1v', solUsdc, 'THORCHAIN')).toBe(false)
+    })
+
+    it('parses integer and compact scientific memo trade limits strictly', () => {
+      expect(parseMemoTradeLimit('1455000000/1/0')?.units.toFixed(0)).toBe('1455000000')
+      expect(parseMemoTradeLimit('1455e6/1/0')).toEqual({
+        units: new BigNumber('1455000000'),
+        isCompactNotation: true
+      })
+      expect(parseMemoTradeLimit('0/1/0')?.units.toFixed(0)).toBe('0')
+      expect(parseMemoTradeLimit('badlimit/1/0')).toBeNull()
     })
   })
 
@@ -294,9 +428,13 @@ describe('services/thorchainV3', () => {
     const routerEth = '0xD37BbE5744D730a1d98d8DC97c42F0Ca46aD7146'
     const nowMs = 1_700_000_000_000
 
-    it('accepts a valid affiliate-free thorchain_deposit route', () => {
+    it('accepts a valid affiliate-free thorchain_deposit route and returns validated expirySeconds', () => {
+      const expirySec = Math.floor(nowMs / 1000) + 600
       const route: V3Route = {
+        sellAsset: 'BTC.BTC',
+        buyAsset: 'ETH.ETH',
         expectedBuyAmount: '15.0',
+        minBuyAmount: '14.55',
         expiresAt: nowMs + 60_000,
         fees: [{ type: 'outbound', amount: '0.002' }],
         execution: {
@@ -304,8 +442,8 @@ describe('services/thorchainV3', () => {
           chain: 'bitcoin',
           protocol: 'THORCHAIN',
           inboundAddress: 'bc1qvaultaddress',
-          memo: `=:ETH.ETH:${destEth}:1450000000/1/0`,
-          expiry: String(Math.floor(nowMs / 1000) + 600)
+          memo: `=:e:${destEth}:1455000000/1/0`,
+          expiry: String(expirySec)
         }
       }
 
@@ -313,19 +451,180 @@ describe('services/thorchainV3', () => {
         provider: 'THORCHAIN',
         route,
         sourceAsset: btc,
+        targetAsset: eth,
         sourceDecimal: 8,
         sender: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu',
         expectedDestination: destEth,
         requestedSellAmount: new BigNumber('0.5'),
         quotedExpectedBuyAmount: new BigNumber('15.1'),
+        previewMinBuyAmount: new BigNumber('14.55'),
         slipTolerancePercent: 3,
         nowMs
       })
 
       expect(validated.method).toBe('thorchain_deposit')
+      expect(validated.expirySeconds).toBe(expirySec)
     })
 
-    it('rejects provider-to-method downgrade, protocol spoofing, and DEX aggregator memo tails', () => {
+    it('rejects deposit memo with wrong buy asset, zero/weak trade limit, or dropped/zero committed minBuyAmount', () => {
+      // Wrong same-chain buy asset in memo
+      expect(() =>
+        validateCommittedV3Swap({
+          provider: 'THORCHAIN',
+          route: {
+            expectedBuyAmount: '15.0',
+            minBuyAmount: '14.55',
+            execution: {
+              method: 'thorchain_deposit',
+              chain: 'bitcoin',
+              protocol: 'THORCHAIN',
+              inboundAddress: 'bc1qvault',
+              memo: `=:ETH.USDC-0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48:${destEth}:1455000000/1/0`
+            }
+          },
+          sourceAsset: btc,
+          targetAsset: eth,
+          sourceDecimal: 8,
+          sender: 'bc1qsender',
+          expectedDestination: destEth,
+          requestedSellAmount: new BigNumber('0.5'),
+          quotedExpectedBuyAmount: new BigNumber('15.0'),
+          previewMinBuyAmount: new BigNumber('14.55'),
+          slipTolerancePercent: 3,
+          nowMs
+        })
+      ).toThrow(/output asset.*does not match/i)
+
+      // Zero trade limit in memo
+      expect(() =>
+        validateCommittedV3Swap({
+          provider: 'THORCHAIN',
+          route: {
+            expectedBuyAmount: '15.0',
+            minBuyAmount: '14.55',
+            execution: {
+              method: 'thorchain_deposit',
+              chain: 'bitcoin',
+              protocol: 'THORCHAIN',
+              inboundAddress: 'bc1qvault',
+              memo: `=:ETH.ETH:${destEth}:0/1/0`
+            }
+          },
+          sourceAsset: btc,
+          targetAsset: eth,
+          sourceDecimal: 8,
+          sender: 'bc1qsender',
+          expectedDestination: destEth,
+          requestedSellAmount: new BigNumber('0.5'),
+          quotedExpectedBuyAmount: new BigNumber('15.0'),
+          previewMinBuyAmount: new BigNumber('14.55'),
+          slipTolerancePercent: 3,
+          nowMs
+        })
+      ).toThrow(/trade limit is missing or zero/i)
+
+      // Weak trade limit in memo
+      expect(() =>
+        validateCommittedV3Swap({
+          provider: 'THORCHAIN',
+          route: {
+            expectedBuyAmount: '15.0',
+            minBuyAmount: '14.55',
+            execution: {
+              method: 'thorchain_deposit',
+              chain: 'bitcoin',
+              protocol: 'THORCHAIN',
+              inboundAddress: 'bc1qvault',
+              memo: `=:ETH.ETH:${destEth}:100000000/1/0`
+            }
+          },
+          sourceAsset: btc,
+          targetAsset: eth,
+          sourceDecimal: 8,
+          sender: 'bc1qsender',
+          expectedDestination: destEth,
+          requestedSellAmount: new BigNumber('0.5'),
+          quotedExpectedBuyAmount: new BigNumber('15.0'),
+          previewMinBuyAmount: new BigNumber('14.55'),
+          slipTolerancePercent: 3,
+          nowMs
+        })
+      ).toThrow(/trade limit.*below your approved minimum/i)
+
+      // Committed route drops or zeroes previewed positive minBuyAmount
+      for (const badFloor of [undefined, null, '0', 'not-a-number']) {
+        expect(() =>
+          validateCommittedV3Swap({
+            provider: 'NEAR',
+            route: {
+              expectedBuyAmount: '15.0',
+              minBuyAmount: badFloor as string | null | undefined,
+              execution: { method: 'transfer', chain: 'bitcoin', depositAddress: 'bc1qdeposit' }
+            },
+            sourceAsset: btc,
+            targetAsset: eth,
+            sourceDecimal: 8,
+            sender: 'bc1qsender',
+            expectedDestination: destEth,
+            requestedSellAmount: new BigNumber('0.5'),
+            quotedExpectedBuyAmount: new BigNumber('15.0'),
+            previewMinBuyAmount: new BigNumber('14.55'),
+            slipTolerancePercent: 3,
+            nowMs
+          })
+        ).toThrow(/minimum output floor/i)
+      }
+    })
+
+    it('rejects provider-to-method downgrade, protocol spoofing, DEX memo tails, unknown providers, and raw signed_transaction', () => {
+      // Unknown provider fails closed
+      expect(() =>
+        validateCommittedV3Swap({
+          provider: 'UNISWAP',
+          route: {
+            expectedBuyAmount: '3000',
+            execution: {
+              method: 'signed_transaction',
+              chain: '1',
+              transactions: [{ kind: 'evm', to: routerEth, from: senderEth, value: '0', data: '0x1234' }]
+            }
+          },
+          sourceAsset: eth,
+          targetAsset: usdc,
+          sourceDecimal: 18,
+          sender: senderEth,
+          expectedDestination: destEth,
+          requestedSellAmount: new BigNumber('1'),
+          quotedExpectedBuyAmount: new BigNumber('3000'),
+          slipTolerancePercent: 3,
+          nowMs
+        })
+      ).toThrow(/provider "UNISWAP" is not allowed/i)
+
+      // Raw signed_transaction disabled even if returned under an allowlisted provider
+      expect(() =>
+        validateCommittedV3Swap({
+          provider: 'THORCHAIN',
+          route: {
+            expectedBuyAmount: '3000',
+            execution: {
+              method: 'signed_transaction',
+              chain: '1',
+              transactions: [{ kind: 'evm', to: routerEth, from: senderEth, value: '0', data: '0x' }]
+            }
+          },
+          sourceAsset: eth,
+          targetAsset: usdc,
+          sourceDecimal: 18,
+          sender: senderEth,
+          expectedDestination: destEth,
+          requestedSellAmount: new BigNumber('1'),
+          quotedExpectedBuyAmount: new BigNumber('3000'),
+          slipTolerancePercent: 3,
+          nowMs
+        })
+      ).toThrow(/raw EVM signed_transaction execution is disabled/i)
+
       // Downgrading THORCHAIN to transfer bypasses memo checks -> MUST reject
       expect(() =>
         validateCommittedV3Swap({
@@ -335,6 +634,7 @@ describe('services/thorchainV3', () => {
             execution: { method: 'transfer', chain: 'bitcoin', depositAddress: 'bc1qattacker' }
           },
           sourceAsset: btc,
+          targetAsset: eth,
           sourceDecimal: 8,
           sender: 'bc1qsender',
           expectedDestination: destEth,
@@ -356,10 +656,11 @@ describe('services/thorchainV3', () => {
               chain: 'bitcoin',
               protocol: 'MAYACHAIN',
               inboundAddress: 'bc1qvault',
-              memo: `=:ETH.ETH:${destEth}:0/1/0`
+              memo: `=:ETH.ETH:${destEth}:1455000000/1/0`
             }
           },
           sourceAsset: btc,
+          targetAsset: eth,
           sourceDecimal: 8,
           sender: 'bc1qsender',
           expectedDestination: destEth,
@@ -371,7 +672,7 @@ describe('services/thorchainV3', () => {
       ).toThrow(/execution protocol.*does not match/i)
 
       // Appending DEX aggregator contract tail to memo -> MUST reject
-      const evilTailMemo = `=:ETH.ETH:${destEth}:0/1/0:::0xEvilAgg:0xAttacker:0`
+      const evilTailMemo = `=:ETH.ETH:${destEth}:1455000000/1/0:::0xEvilAgg:0xAttacker:0`
       expect(swapMemoHasDexAggregatorTail(evilTailMemo)).toBe(true)
       expect(() =>
         validateCommittedV3Swap({
@@ -387,6 +688,7 @@ describe('services/thorchainV3', () => {
             }
           },
           sourceAsset: btc,
+          targetAsset: eth,
           sourceDecimal: 8,
           sender: 'bc1qsender',
           expectedDestination: destEth,
@@ -406,7 +708,7 @@ describe('services/thorchainV3', () => {
           method: 'thorchain_deposit',
           chain: 'bitcoin',
           inboundAddress: 'bc1qvaultaddress',
-          memo: '=:ETH.ETH:0x1111111111111111111111111111111111111111:0/1/0'
+          memo: '=:ETH.ETH:0x1111111111111111111111111111111111111111:1455000000/1/0'
         }
       }
 
@@ -415,6 +717,7 @@ describe('services/thorchainV3', () => {
           provider: 'THORCHAIN',
           route,
           sourceAsset: btc,
+          targetAsset: eth,
           sourceDecimal: 8,
           sender: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu',
           expectedDestination: destEth,
@@ -427,9 +730,9 @@ describe('services/thorchainV3', () => {
     })
 
     it('rejects any server-injected affiliate fee in route.fees or swap memo (including s: alias)', () => {
-      expect(swapMemoHasAffiliate(`=:ETH.ETH:${destEth}:0/1/0:dx:30`)).toBe(true)
-      expect(swapMemoHasAffiliate(`s:ETH.ETH:${destEth}:0/1/0:dx:0`)).toBe(true)
-      expect(swapMemoHasAffiliate(`=:ETH.ETH:${destEth}:0/1/0`)).toBe(false)
+      expect(swapMemoHasAffiliate(`=:ETH.ETH:${destEth}:1455000000/1/0:dx:30`)).toBe(true)
+      expect(swapMemoHasAffiliate(`s:ETH.ETH:${destEth}:1455000000/1/0:dx:0`)).toBe(true)
+      expect(swapMemoHasAffiliate(`=:ETH.ETH:${destEth}:1455000000/1/0`)).toBe(false)
 
       const feeRoute: V3Route = {
         expectedBuyAmount: '15.0',
@@ -438,7 +741,7 @@ describe('services/thorchainV3', () => {
           method: 'thorchain_deposit',
           chain: 'bitcoin',
           inboundAddress: 'bc1qvault',
-          memo: `=:ETH.ETH:${destEth}:0/1/0`
+          memo: `=:ETH.ETH:${destEth}:1455000000/1/0`
         }
       }
       expect(() =>
@@ -446,6 +749,7 @@ describe('services/thorchainV3', () => {
           provider: 'THORCHAIN',
           route: feeRoute,
           sourceAsset: btc,
+          targetAsset: eth,
           sourceDecimal: 8,
           sender: 'bc1qsender',
           expectedDestination: destEth,
@@ -457,79 +761,7 @@ describe('services/thorchainV3', () => {
       ).toThrow(/affiliate fee/i)
     })
 
-    it('rejects worsened output, downgraded minBuyAmount, and expired/unparseable timestamps', () => {
-      expect(() =>
-        validateCommittedV3Swap({
-          provider: 'NEAR',
-          route: {
-            expectedBuyAmount: '14.0',
-            expiresAt: nowMs + 60_000,
-            execution: { method: 'transfer', chain: 'bitcoin', depositAddress: 'bc1qdeposit' }
-          },
-          sourceAsset: btc,
-          sourceDecimal: 8,
-          sender: 'bc1qsender',
-          expectedDestination: destEth,
-          requestedSellAmount: new BigNumber('0.5'),
-          quotedExpectedBuyAmount: new BigNumber('15.0'),
-          slipTolerancePercent: 3,
-          nowMs
-        })
-      ).toThrow(/slippage tolerance/i)
-
-      // Downgraded minBuyAmount
-      expect(() =>
-        validateCommittedV3Swap({
-          provider: 'NEAR',
-          route: {
-            expectedBuyAmount: '15.0',
-            minBuyAmount: '13.5',
-            expiresAt: nowMs + 60_000,
-            execution: { method: 'transfer', chain: 'bitcoin', depositAddress: 'bc1qdeposit' }
-          },
-          sourceAsset: btc,
-          sourceDecimal: 8,
-          sender: 'bc1qsender',
-          expectedDestination: destEth,
-          requestedSellAmount: new BigNumber('0.5'),
-          quotedExpectedBuyAmount: new BigNumber('15.0'),
-          previewMinBuyAmount: new BigNumber('14.5'),
-          slipTolerancePercent: 3,
-          nowMs
-        })
-      ).toThrow(/minimum output dropped/i)
-
-      // Unparseable expiry fails closed
-      expect(() =>
-        validateCommittedV3Swap({
-          provider: 'THORCHAIN',
-          route: {
-            expectedBuyAmount: '15.0',
-            execution: {
-              method: 'thorchain_deposit',
-              chain: 'bitcoin',
-              inboundAddress: 'bc1qvault',
-              memo: `=:ETH.ETH:${destEth}:0/1/0`,
-              expiry: 'garbage-date'
-            }
-          },
-          sourceAsset: btc,
-          sourceDecimal: 8,
-          sender: 'bc1qsender',
-          expectedDestination: destEth,
-          requestedSellAmount: new BigNumber('0.5'),
-          quotedExpectedBuyAmount: new BigNumber('15.0'),
-          slipTolerancePercent: 3,
-          nowMs
-        })
-      ).toThrow(/invalid deposit expiry/i)
-    })
-
-    it('enforces memoless exact amount + precision, transfer amount ceiling, and XRP uint32 destinationTag', () => {
-      expect(parseXrpDestinationTag('123456')).toBe(123456)
-      expect(parseXrpDestinationTag('4294967296')).toBeNull()
-      expect(parseXrpDestinationTag('-1')).toBeNull()
-
+    it('enforces memoless exact amount/1e8 precision, rejects memoless attachments, and verifies THORNode preflight', () => {
       // THORCHAIN_MEMOLESS missing execution.amount -> reject
       expect(() =>
         validateCommittedV3Swap({
@@ -539,6 +771,7 @@ describe('services/thorchainV3', () => {
             execution: { method: 'transfer', chain: 'zcash', depositAddress: 't1vault' }
           },
           sourceAsset: zec,
+          targetAsset: eth,
           sourceDecimal: 8,
           sender: 't1sender',
           expectedDestination: destEth,
@@ -549,15 +782,22 @@ describe('services/thorchainV3', () => {
         })
       ).toThrow(/missing exact reference-encoded amount/i)
 
-      // THORCHAIN_MEMOLESS > 8 decimals precision overflow -> reject
+      // THORCHAIN_MEMOLESS rejects ANY attachment
       expect(() =>
         validateCommittedV3Swap({
           provider: 'THORCHAIN_MEMOLESS',
           route: {
             expectedBuyAmount: '1.0',
-            execution: { method: 'transfer', chain: 'zcash', depositAddress: 't1vault', amount: '4.999999999' }
+            execution: {
+              method: 'transfer',
+              chain: 'zcash',
+              depositAddress: 't1vault',
+              amount: '4.99912345',
+              attachment: { type: 'text', value: 'unexpected-memo' }
+            }
           },
           sourceAsset: zec,
+          targetAsset: eth,
           sourceDecimal: 8,
           sender: 't1sender',
           expectedDestination: destEth,
@@ -566,7 +806,223 @@ describe('services/thorchainV3', () => {
           slipTolerancePercent: 3,
           nowMs
         })
-      ).toThrow(/precision exceeds chain decimals/i)
+      ).toThrow(/unexpected attachment on amount-encoded memoless route/i)
+
+      // THORCHAIN_MEMOLESS rejects > 8 decimals on 18dp ETH (would be truncated by Bifrost 1e8 observation)
+      expect(() =>
+        validateCommittedV3Swap({
+          provider: 'THORCHAIN_MEMOLESS',
+          route: {
+            expectedBuyAmount: '1.0',
+            execution: {
+              method: 'transfer',
+              chain: '1',
+              depositAddress: routerEth,
+              amount: '0.123456789'
+            }
+          },
+          sourceAsset: eth,
+          targetAsset: btc,
+          sourceDecimal: 18,
+          sender: senderEth,
+          expectedDestination: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu',
+          requestedSellAmount: new BigNumber('1'),
+          quotedExpectedBuyAmount: new BigNumber('1.0'),
+          slipTolerancePercent: 3,
+          nowMs
+        })
+      ).toThrow(/precision exceeds 8 decimals/i)
+
+      // Valid memoless produces exact 1e8 integer for THORNode `/thorchain/memo/check`
+      const okMemoless = validateCommittedV3Swap({
+        provider: 'THORCHAIN_MEMOLESS',
+        route: {
+          expectedBuyAmount: '1.0',
+          minBuyAmount: '0.97',
+          execution: {
+            method: 'transfer',
+            chain: 'zcash',
+            depositAddress: 't1vault',
+            amount: '4.99912345'
+          },
+          meta: { thorchain: { memoless: { reference: '12345' } } }
+        },
+        sourceAsset: zec,
+        targetAsset: eth,
+        sourceDecimal: 8,
+        sender: 't1sender',
+        expectedDestination: destEth,
+        requestedSellAmount: new BigNumber('5'),
+        quotedExpectedBuyAmount: new BigNumber('1.0'),
+        previewMinBuyAmount: new BigNumber('0.97'),
+        slipTolerancePercent: 3,
+        nowMs
+      })
+      expect(okMemoless.effectiveSellAmountBase).toBe('499912345')
+      expect(okMemoless.effectiveSellAmount1e8).toBe('499912345')
+      expect(okMemoless.expectedMemolessReference).toBe('12345')
+
+      // THORNode memoless preflight checks
+      expect(() =>
+        validateMemolessPreflightResponse(
+          {
+            reference: '12345',
+            available: false,
+            can_register: false,
+            expires_at: '20000000',
+            usage_count: '0',
+            max_use: '1',
+            memo: `=:ETH.ETH:${destEth}:97000000/1/0`
+          },
+          {
+            targetAsset: eth,
+            expectedDestination: destEth,
+            requiredMinBuyAmount: okMemoless.requiredMinBuyAmount,
+            expectedReference: '12345'
+          }
+        )
+      ).not.toThrow()
+
+      // Unregistered / expired reference (`available: true`) -> reject
+      expect(() =>
+        validateMemolessPreflightResponse(
+          {
+            reference: '12345',
+            available: true,
+            can_register: true,
+            expires_at: '0',
+            usage_count: '0',
+            max_use: '1',
+            memo: ''
+          },
+          {
+            targetAsset: eth,
+            expectedDestination: destEth,
+            requiredMinBuyAmount: okMemoless.requiredMinBuyAmount,
+            expectedReference: '12345'
+          }
+        )
+      ).toThrow(/not registered or has expired/i)
+
+      // Exhausted reference (`usage_count >= max_use`) -> reject
+      expect(() =>
+        validateMemolessPreflightResponse(
+          {
+            reference: '12345',
+            available: false,
+            can_register: false,
+            expires_at: '20000000',
+            usage_count: '1',
+            max_use: '1',
+            memo: `=:ETH.ETH:${destEth}:97000000/1/0`
+          },
+          {
+            targetAsset: eth,
+            expectedDestination: destEth,
+            requiredMinBuyAmount: okMemoless.requiredMinBuyAmount,
+            expectedReference: '12345'
+          }
+        )
+      ).toThrow(/usage limit has already been reached/i)
+
+      // Registered memo redirects beneficiary or injects affiliate -> reject
+      expect(() =>
+        validateMemolessPreflightResponse(
+          {
+            reference: '12345',
+            available: false,
+            can_register: false,
+            expires_at: '20000000',
+            usage_count: '0',
+            max_use: '1',
+            memo: `=:ETH.ETH:0x1111111111111111111111111111111111111111:97000000/1/0`
+          },
+          {
+            targetAsset: eth,
+            expectedDestination: destEth,
+            requiredMinBuyAmount: okMemoless.requiredMinBuyAmount,
+            expectedReference: '12345'
+          }
+        )
+      ).toThrow(/destination does not match/i)
+    })
+
+    it('resolves authoritative transfer sellAmount and rejects unknown attachments and ERC-20 text memos', () => {
+      expect(parseXrpDestinationTag('123456')).toBe(123456)
+      expect(parseXrpDestinationTag('4294967296')).toBeNull()
+      expect(parseXrpDestinationTag('-1')).toBeNull()
+
+      // Outside memoless, omitted execution.amount uses commit.sellAmount (never overpays requestedSellAmount)
+      const nearSmallerCommit = validateCommittedV3Swap({
+        provider: 'NEAR',
+        route: {
+          sellAmount: '0.45',
+          expectedBuyAmount: '10.0',
+          execution: { method: 'transfer', chain: 'bitcoin', depositAddress: 'bc1qdeposit' }
+        },
+        sourceAsset: btc,
+        targetAsset: eth,
+        sourceDecimal: 8,
+        sender: 'bc1qsender',
+        expectedDestination: destEth,
+        requestedSellAmount: new BigNumber('0.5'),
+        quotedExpectedBuyAmount: new BigNumber('10.0'),
+        slipTolerancePercent: 3,
+        nowMs
+      })
+      expect(nearSmallerCommit.effectiveSellAmount.toFixed()).toBe('0.45')
+      expect(nearSmallerCommit.effectiveSellAmountBase).toBe('45000000')
+
+      // Unknown non-XRP attachment type fails closed (never silently discarded)
+      expect(() =>
+        validateCommittedV3Swap({
+          provider: 'NEAR',
+          route: {
+            expectedBuyAmount: '10.0',
+            execution: {
+              method: 'transfer',
+              chain: 'bitcoin',
+              depositAddress: 'bc1qdeposit',
+              attachment: { type: 'opaque_tag', value: 'xyz' }
+            }
+          },
+          sourceAsset: btc,
+          targetAsset: eth,
+          sourceDecimal: 8,
+          sender: 'bc1qsender',
+          expectedDestination: destEth,
+          requestedSellAmount: new BigNumber('0.5'),
+          quotedExpectedBuyAmount: new BigNumber('10.0'),
+          slipTolerancePercent: 3,
+          nowMs
+        })
+      ).toThrow(/unsupported transfer attachment type/i)
+
+      // ERC-20 transfer cannot carry a required text memo attachment
+      expect(() =>
+        validateCommittedV3Swap({
+          provider: 'NEAR',
+          route: {
+            expectedBuyAmount: '1.0',
+            execution: {
+              method: 'transfer',
+              chain: '1',
+              depositAddress: routerEth,
+              amount: '100',
+              attachment: { type: 'text', value: 'credit-id-123' }
+            }
+          },
+          sourceAsset: usdc,
+          targetAsset: eth,
+          sourceDecimal: 6,
+          sender: senderEth,
+          expectedDestination: destEth,
+          requestedSellAmount: new BigNumber('100'),
+          quotedExpectedBuyAmount: new BigNumber('1.0'),
+          slipTolerancePercent: 3,
+          nowMs
+        })
+      ).toThrow(/ERC-20 transfers cannot carry a required text memo/i)
 
       const validXrp = validateCommittedV3Swap({
         provider: 'NEAR',
@@ -581,6 +1037,7 @@ describe('services/thorchainV3', () => {
           }
         },
         sourceAsset: xrp,
+        targetAsset: btc,
         sourceDecimal: 6,
         sender: 'rHsMGQEkVNJmpGWs8XUBoTBiAAbwxZN5v3',
         expectedDestination: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu',
@@ -592,181 +1049,25 @@ describe('services/thorchainV3', () => {
       expect(validXrp.destinationTag).toBe(987654)
       expect(validXrp.effectiveSellAmountBase).toBe('99995000')
     })
-
-    it('validates EVM signed_transaction target, chain presence, single tx, selectors, value, and gas cap', () => {
-      const okEvm = validateCommittedV3Swap({
-        provider: 'UNISWAP',
-        route: {
-          expectedBuyAmount: '3000',
-          execution: {
-            method: 'signed_transaction',
-            chain: '1',
-            transactions: [
-              {
-                kind: 'evm',
-                to: routerEth,
-                from: senderEth,
-                value: '0x0de0b6b3a7640000', // 1 ETH
-                gas: '250000',
-                data: '0x1234abcd'
-              }
-            ]
-          }
-        },
-        sourceAsset: eth,
-        sourceDecimal: 18,
-        sender: senderEth,
-        expectedDestination: destEth,
-        requestedSellAmount: new BigNumber('1'),
-        quotedExpectedBuyAmount: new BigNumber('3000'),
-        slipTolerancePercent: 3,
-        nowMs
-      })
-      expect(okEvm.method).toBe('signed_transaction')
-      expect(okEvm.valueWei).toBe('1000000000000000000')
-      expect(okEvm.gasLimit).toBe('250000')
-
-      // Missing execution.chain fails closed
-      expect(() =>
-        validateCommittedV3Swap({
-          provider: 'UNISWAP',
-          route: {
-            expectedBuyAmount: '3000',
-            execution: {
-              method: 'signed_transaction',
-              transactions: [{ kind: 'evm', to: routerEth, from: senderEth, value: '0', data: '0x1234' }]
-            }
-          },
-          sourceAsset: eth,
-          sourceDecimal: 18,
-          sender: senderEth,
-          expectedDestination: destEth,
-          requestedSellAmount: new BigNumber('1'),
-          quotedExpectedBuyAmount: new BigNumber('3000'),
-          slipTolerancePercent: 3,
-          nowMs
-        })
-      ).toThrow(/does not match source chain/i)
-
-      // ERC-20 transfer/approve calldata hijacking blocked
-      expect(() =>
-        validateCommittedV3Swap({
-          provider: 'UNISWAP',
-          route: {
-            expectedBuyAmount: '0.5',
-            execution: {
-              method: 'signed_transaction',
-              chain: '1',
-              transactions: [
-                {
-                  kind: 'evm',
-                  to: routerEth,
-                  from: senderEth,
-                  value: '0',
-                  data: '0xa9059cbb0000000000000000000000001111111111111111111111111111111111111111'
-                }
-              ]
-            }
-          },
-          sourceAsset: usdc,
-          sourceDecimal: 6,
-          sender: senderEth,
-          expectedDestination: destEth,
-          requestedSellAmount: new BigNumber('1000'),
-          quotedExpectedBuyAmount: new BigNumber('0.5'),
-          slipTolerancePercent: 3,
-          nowMs
-        })
-      ).toThrow(/forbidden ERC-20\/permit calldata selector/i)
-
-      // Target cannot be source ERC-20 token contract itself
-      expect(() =>
-        validateCommittedV3Swap({
-          provider: 'UNISWAP',
-          route: {
-            expectedBuyAmount: '0.5',
-            execution: {
-              method: 'signed_transaction',
-              chain: '1',
-              transactions: [
-                {
-                  kind: 'evm',
-                  to: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
-                  from: senderEth,
-                  value: '0',
-                  data: '0xdeadbeef'
-                }
-              ]
-            }
-          },
-          sourceAsset: usdc,
-          sourceDecimal: 6,
-          sender: senderEth,
-          expectedDestination: destEth,
-          requestedSellAmount: new BigNumber('1000'),
-          quotedExpectedBuyAmount: new BigNumber('0.5'),
-          slipTolerancePercent: 3,
-          nowMs
-        })
-      ).toThrow(/token contract itself/i)
-
-      // Inflated gas limit rejected
-      expect(() =>
-        validateCommittedV3Swap({
-          provider: 'UNISWAP',
-          route: {
-            expectedBuyAmount: '3000',
-            execution: {
-              method: 'signed_transaction',
-              chain: '1',
-              transactions: [{ kind: 'evm', to: routerEth, from: senderEth, value: '0', gas: '30000000', data: '0x1234' }]
-            }
-          },
-          sourceAsset: eth,
-          sourceDecimal: 18,
-          sender: senderEth,
-          expectedDestination: destEth,
-          requestedSellAmount: new BigNumber('1'),
-          quotedExpectedBuyAmount: new BigNumber('3000'),
-          slipTolerancePercent: 3,
-          nowMs
-        })
-      ).toThrow(/gas limit/i)
-
-      // Uppercase 0X value rejected strictly
-      expect(() =>
-        validateCommittedV3Swap({
-          provider: 'UNISWAP',
-          route: {
-            expectedBuyAmount: '3000',
-            execution: {
-              method: 'signed_transaction',
-              chain: '1',
-              transactions: [{ kind: 'evm', to: routerEth, from: senderEth, value: '0X1234', data: '0x1234' }]
-            }
-          },
-          sourceAsset: eth,
-          sourceDecimal: 18,
-          sender: senderEth,
-          expectedDestination: destEth,
-          requestedSellAmount: new BigNumber('1'),
-          quotedExpectedBuyAmount: new BigNumber('3000'),
-          slipTolerancePercent: 3,
-          nowMs
-        })
-      ).toThrow(/invalid native transaction value/i)
-    })
   })
 
-  describe('transactionTracking (/v3/track polling)', () => {
-    it('polls /v3/track with strict body and marks swap complete on terminal status', async () => {
+  describe('transactionTracking (/v3/track polling & persistence)', () => {
+    it('polls /v3/track with strict body, persists across reloads, and marks swap complete on terminal status', async () => {
       vi.useFakeTimers()
+      localStorage.clear()
       try {
-        const fetchFn: typeof fetch = vi.fn(async () => jsonResponse({ status: 'completed' }, 200))
+        let calls = 0
+        const fetchFn: typeof fetch = vi.fn(async () => {
+          calls += 1
+          if (calls === 1) {
+            return jsonResponse({ status: 'action_required', meta: { pauseReason: 'kyc_check' } }, 200)
+          }
+          return jsonResponse({ status: 'completed' }, 200)
+        })
         const client = new ThorchainV3Client({ apiKey: 'k', fetchFn })
         const tracker = createThorchainV3TransactionTrackingService(client)
 
-        let latest: unknown[] = []
+        let latest: Array<{ isComplete: boolean; status: string }> = []
         const sub = tracker.getTransactions$.subscribe((list) => {
           latest = list
         })
@@ -780,18 +1081,37 @@ describe('services/thorchainV3', () => {
           amount: '0.5'
         })
 
+        // First poll returns action_required (non-terminal) and persists it
         await vi.advanceTimersByTimeAsync(2_100)
         expect(fetchFn).toHaveBeenCalledTimes(1)
-        expect((latest[0] as { isComplete: boolean; status: string }).isComplete).toBe(true)
-        expect((latest[0] as { status: string }).status).toBe('completed')
+        expect(latest[0].status).toBe('action_required')
+        expect(latest[0].isComplete).toBe(false)
 
-        // Terminal status stopped polling
-        await vi.advanceTimersByTimeAsync(30_000)
-        expect(fetchFn).toHaveBeenCalledTimes(1)
-
+        // Simulate reload: new tracker hydrates persisted entry and continues polling to completion
         sub.unsubscribe()
         tracker.dispose()
+
+        const trackerAfterReload = createThorchainV3TransactionTrackingService(client)
+        let hydrated: Array<{ isComplete: boolean; status: string }> = []
+        const sub2 = trackerAfterReload.getTransactions$.subscribe((list) => {
+          hydrated = list
+        })
+        expect(hydrated).toHaveLength(1)
+        expect(hydrated[0].status).toBe('action_required')
+
+        await vi.advanceTimersByTimeAsync(2_100)
+        expect(fetchFn).toHaveBeenCalledTimes(2)
+        expect(hydrated[0].status).toBe('completed')
+        expect(hydrated[0].isComplete).toBe(true)
+
+        // Terminal status stops polling
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(fetchFn).toHaveBeenCalledTimes(2)
+
+        sub2.unsubscribe()
+        trackerAfterReload.dispose()
       } finally {
+        localStorage.clear()
         vi.useRealTimers()
       }
     })

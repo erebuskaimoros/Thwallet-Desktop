@@ -3,8 +3,14 @@ import { AnyAsset, baseAmount, CryptoAmount } from '@xchainjs/xchain-util'
 import BigNumber from 'bignumber.js'
 
 import type { ExtendedQuoteSwap } from '../../components/swap/Swap.types'
-import { assetToV3Identifier, v3NeedsSourceAddress, v3ProviderToProtocol } from './tokens'
-import type { V3CommitResponse, V3PreviewRequest, V3QuoteMeta, V3Route } from './types'
+import {
+  assetToV3Identifier,
+  SUPPORTED_V3_PROVIDERS,
+  v3AssetIdentifiersMatch,
+  v3NeedsSourceAddress,
+  v3ProviderToProtocol
+} from './tokens'
+import type { V3CommitResponse, V3Execution, V3PreviewRequest, V3QuoteMeta, V3Route } from './types'
 
 const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
@@ -104,7 +110,8 @@ export const v3RouteToExtendedQuoteSwap = ({
   streamingInterval,
   streamingQuantity,
   sessionId,
-  network
+  network,
+  allowedProviders
 }: {
   route: V3Route
   sourceAsset: AnyAsset
@@ -116,20 +123,34 @@ export const v3RouteToExtendedQuoteSwap = ({
   streamingQuantity?: number
   sessionId: string
   network: Network
+  allowedProviders?: ReadonlySet<string>
 }): ExtendedQuoteSwap | null => {
   if (routeHasNonZeroAffiliateFee(route)) return null
 
   const provider = route.providers?.[0]?.trim()
   if (!provider) return null
+  const upperProvider = provider.toUpperCase()
+  if (!SUPPORTED_V3_PROVIDERS.has(upperProvider)) return null
+  if (allowedProviders && !allowedProviders.has(upperProvider)) return null
+
+  const protocol = v3ProviderToProtocol(upperProvider)
+  if (!protocol) return null
 
   const expectedBn = toPositiveBn(route.expectedBuyAmount)
   if (expectedBn.lte(0)) return null
 
-  const sellAssetId = route.sellAsset?.trim() || assetToV3Identifier(sourceAsset)
-  const buyAssetId = route.buyAsset?.trim() || assetToV3Identifier(targetAsset)
+  // Bind sellAsset and buyAsset strictly to the locally selected pair; never let
+  // server-supplied asset IDs silently override the pair the UI displays.
+  const sellAssetId = assetToV3Identifier(sourceAsset)
+  const buyAssetId = assetToV3Identifier(targetAsset)
   if (!sellAssetId || !buyAssetId) return null
+  if (route.sellAsset && !v3AssetIdentifiersMatch(route.sellAsset, sellAssetId, sourceAsset.chain)) {
+    return null
+  }
+  if (route.buyAsset && !v3AssetIdentifiersMatch(route.buyAsset, buyAssetId, targetAsset.chain)) {
+    return null
+  }
 
-  const protocol = v3ProviderToProtocol(provider)
   const approvalSpender = extractApprovalSpender(route)
   const expectedAmount = decimalToCryptoAmount(expectedBn.toFixed(), targetAsset, targetDecimal)
   const outboundFee = extractOutboundFee(route, targetAsset, targetDecimal)
@@ -212,11 +233,60 @@ export const buildV3PreviewRequest = ({
   }
 }
 
+const normalizeOpt = (v: string | null | undefined): string => v?.trim() ?? ''
+
+const assertNonTransferExecutionUnchanged = (previewExec: V3Execution, commitExec: V3Execution): void => {
+  const sameMethod = normalizeOpt(previewExec.method) === normalizeOpt(commitExec.method)
+  const sameChain = normalizeOpt(previewExec.chain).toLowerCase() === normalizeOpt(commitExec.chain).toLowerCase()
+  const sameProtocol =
+    normalizeOpt(previewExec.protocol).toUpperCase() === normalizeOpt(commitExec.protocol).toUpperCase()
+  const sameInbound = normalizeOpt(previewExec.inboundAddress) === normalizeOpt(commitExec.inboundAddress)
+  const sameMemo = normalizeOpt(previewExec.memo) === normalizeOpt(commitExec.memo)
+  const sameRouter =
+    normalizeOpt(previewExec.delivery?.router).toLowerCase() ===
+    normalizeOpt(commitExec.delivery?.router).toLowerCase()
+  const sameExpiry = normalizeOpt(previewExec.expiry) === normalizeOpt(commitExec.expiry)
+
+  if (!sameMethod || !sameChain || !sameProtocol || !sameInbound || !sameMemo || !sameRouter || !sameExpiry) {
+    throw new Error(
+      'Refused to sign swap: /v3/commit altered non-transfer execution instructions after /v3/preview.'
+    )
+  }
+}
+
 /**
  * Merges a `/v3/commit` response onto its preceding `/v3/preview` route,
  * preserving fields that `/v3/commit` omits (including `fees` and nested memoless metadata).
+ *
+ * Security: only transfer routes (`THORCHAIN_MEMOLESS` / `NEAR`, or a preview without
+ * non-transfer execution) may receive finalized execution instructions from `/v3/commit`.
+ * Non-transfer executions (e.g. `thorchain_deposit`) must remain unchanged from `/v3/preview`.
  */
-export const mergeV3RouteWithCommit = (preview: V3Route, commit: V3CommitResponse): V3Route => {
+export const mergeV3RouteWithCommit = (
+  preview: V3Route,
+  commit: V3CommitResponse,
+  provider?: string
+): V3Route => {
+  const effectiveProvider = (provider ?? preview.providers?.[0] ?? '').trim().toUpperCase()
+  const isTransferFinalizationProvider = effectiveProvider === 'THORCHAIN_MEMOLESS' || effectiveProvider === 'NEAR'
+
+  let mergedExecution: V3Execution | null | undefined = preview.execution
+  if (commit.execution) {
+    if (preview.execution && preview.execution.method !== 'transfer') {
+      assertNonTransferExecutionUnchanged(preview.execution, commit.execution)
+      mergedExecution = preview.execution
+    } else if (isTransferFinalizationProvider || !preview.execution || preview.execution.method === 'transfer') {
+      if (commit.execution.method !== 'transfer' && preview.execution?.method === 'transfer') {
+        throw new Error(
+          `Refused to sign swap: /v3/commit changed transfer execution method to "${commit.execution.method}".`
+        )
+      }
+      mergedExecution = commit.execution
+    } else {
+      throw new Error('Refused to sign swap: unexpected execution replacement from /v3/commit.')
+    }
+  }
+
   const mergedThorchain = (() => {
     const pTc = preview.meta?.thorchain
     const cTc = commit.meta?.thorchain
@@ -234,8 +304,9 @@ export const mergeV3RouteWithCommit = (preview: V3Route, commit: V3CommitRespons
   return {
     ...preview,
     expectedBuyAmount: commit.expectedBuyAmount ?? preview.expectedBuyAmount,
-    minBuyAmount: commit.minBuyAmount ?? preview.minBuyAmount,
-    execution: commit.execution ?? preview.execution,
+    // Preserve explicit commit.minBuyAmount (even null/0/"") so validation catches a cleared floor
+    minBuyAmount: commit.minBuyAmount !== undefined ? commit.minBuyAmount : preview.minBuyAmount,
+    execution: mergedExecution,
     fees: commit.fees ?? preview.fees,
     uuid: commit.uuid ?? preview.uuid,
     sellAmount: commit.sellAmount ?? preview.sellAmount,

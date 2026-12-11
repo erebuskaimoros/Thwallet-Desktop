@@ -17,6 +17,7 @@ import { ASGARDEX_BROKER_URL, ASGARDEX_ONECLICK_API_KEY } from '../../../shared/
 import { defaultEthParams } from '../../../shared/ethereum/const'
 import { liquifyAggregatorConfig } from '../../helpers/liquifyEndpoints'
 import { logger } from '../../helpers/logger'
+import { hasSwapMemoAffiliate } from '../../helpers/memoHelper'
 import { getAggregator } from './client'
 
 export const getEstimate = createAsyncThunk(
@@ -72,7 +73,25 @@ export const getEstimate = createAsyncThunk(
 
       const estimate = await aggregator.estimateSwap(params)
 
-      return estimate
+      // Zero-affiliate enforcement on returned direct SDK quotes (defense-in-depth
+      // against upstream SDK or provider regressions reintroducing an affiliate charge).
+      return estimate.filter((quote) => {
+        const affBn = quote.fees?.affiliateFee?.baseAmount?.amount()
+        if (affBn && (!affBn.isFinite() || affBn.gt(0))) {
+          logger.warn('Dropped direct aggregator quote reporting non-zero affiliate fee', {
+            protocol: quote.protocol,
+            affiliateFee: affBn.toFixed()
+          })
+          return false
+        }
+        if (quote.memo && hasSwapMemoAffiliate(quote.memo)) {
+          logger.warn('Dropped direct aggregator quote carrying affiliate swap memo', {
+            protocol: quote.protocol
+          })
+          return false
+        }
+        return true
+      })
     } catch (error) {
       logger.error(error)
       throw error

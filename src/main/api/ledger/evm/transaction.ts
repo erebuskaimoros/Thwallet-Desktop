@@ -158,7 +158,8 @@ export const evmDeposit = async ({
   evmHDMode,
   apiKey,
   evmRpcUrl,
-  gasMultiplier = 1
+  gasMultiplier = 1,
+  expiry
 }: {
   config: LedgerEvmChainConfig
   asset: AnyAsset
@@ -175,6 +176,7 @@ export const evmDeposit = async ({
   apiKey?: string
   evmRpcUrl?: string
   gasMultiplier?: GasMultiplier
+  expiry?: number
 }): Promise<E.Either<LedgerError, TxHash>> => {
   try {
     // Resolve token address and native asset flag based on chain type
@@ -215,7 +217,17 @@ export const evmDeposit = async ({
     const rawGasPrices = await ledgerClient.estimateGasPrices(config.depositProtocol)
     const gasPrices = applyGasMultiplier(rawGasPrices, gasMultiplier)
     const blockTime = await getBlocktime(clientProvider)
-    const expiration = blockTime + DEPOSIT_EXPIRATION_OFFSET
+    const defaultExpiration = blockTime + DEPOSIT_EXPIRATION_OFFSET
+    if (expiry !== undefined) {
+      const nowSec = Math.floor(Date.now() / 1000)
+      if (nowSec >= expiry || blockTime >= expiry) {
+        return E.left({
+          errorId: LedgerErrorId.DEPOSIT_TX_FAILED,
+          msg: 'Swap deposit deadline expired before signing. Please refresh the quote.'
+        })
+      }
+    }
+    const expiration = expiry !== undefined ? Math.min(defaultExpiration, expiry) : defaultExpiration
 
     // Build deposit params based on chain type
     let depositParams: unknown[]

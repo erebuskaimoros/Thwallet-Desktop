@@ -144,23 +144,28 @@ export const ipcLedgerSendTxParamsIO = t.intersection([
 
 export type IPCLedgerSendTxParams = t.TypeOf<typeof ipcLedgerSendTxParamsIO>
 
-export const ipcLedgerDepositTxParamsIO = t.type({
-  chain: chainIO,
-  network: networkIO,
-  asset: t.union([assetIO, t.undefined]),
-  router: t.union([t.string, t.undefined]),
-  recipient: t.union([t.string, t.undefined]),
-  amount: baseAmountIO,
-  memo: t.string,
-  walletAccount: t.number,
-  walletIndex: t.number,
-  feeOption: t.union([feeOptionIO, t.undefined]),
-  nodeUrl: t.union([t.string, t.undefined]),
-  hdMode: hdModeIO,
-  apiKey: t.union([t.string, t.undefined]),
-  evmRpcUrl: t.union([t.string, t.undefined]),
-  gasMultiplier: t.union([t.number, t.undefined])
-})
+export const ipcLedgerDepositTxParamsIO = t.intersection([
+  t.type({
+    chain: chainIO,
+    network: networkIO,
+    asset: t.union([assetIO, t.undefined]),
+    router: t.union([t.string, t.undefined]),
+    recipient: t.union([t.string, t.undefined]),
+    amount: baseAmountIO,
+    memo: t.string,
+    walletAccount: t.number,
+    walletIndex: t.number,
+    feeOption: t.union([feeOptionIO, t.undefined]),
+    nodeUrl: t.union([t.string, t.undefined]),
+    hdMode: hdModeIO,
+    apiKey: t.union([t.string, t.undefined]),
+    evmRpcUrl: t.union([t.string, t.undefined]),
+    gasMultiplier: t.union([t.number, t.undefined])
+  }),
+  t.partial({
+    expiry: t.number
+  })
+])
 
 export type IPCLedgerDepositTxParams = t.TypeOf<typeof ipcLedgerDepositTxParamsIO>
 

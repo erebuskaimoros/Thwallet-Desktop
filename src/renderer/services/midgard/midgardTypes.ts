@@ -331,6 +331,7 @@ export type PoolsService = {
   priceRatio$: Rx.Observable<BigNumber>
   availableAssets$: PoolAssetsLD
   validatePool$: (poolAddresses: PoolAddress, chain: Chain) => ValidatePoolLD
+  validateAndResolvePool$: (poolAddresses: PoolAddress, chain: Chain) => ValidateAndResolvePoolLD
   poolsFilters$: Rx.Observable<Record<string, O.Option<PoolFilter>>>
   setPoolsFilter: (poolKey: PoolType, filter: O.Option<PoolFilter>) => void
   outboundAssetFeeByChain$: (chain: Chain) => PoolFeeLD
@@ -363,6 +364,8 @@ export type PoolSharesRD = RD.RemoteData<Error, PoolShares>
 export type PoolSharesLD = LiveData<Error, PoolShares>
 
 export type ValidatePoolLD = LiveData<ApiError, boolean>
+
+export type ValidateAndResolvePoolLD = LiveData<ApiError, PoolAddress>
 
 export type ValidateNodeLD = LiveData<ApiError, boolean>
 

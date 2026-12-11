@@ -20,6 +20,7 @@ import { TRONChain } from '@xchainjs/xchain-tron'
 import { Address, AssetType, Chain } from '@xchainjs/xchain-util'
 import { function as FP, option as O } from 'fp-ts'
 import * as Rx from 'rxjs'
+import * as RxOp from 'rxjs/operators'
 
 import { isSupportedChain } from '../../../../shared/utils/chain'
 import {
@@ -74,6 +75,15 @@ const txFailure$ = (msg: string): LiveData<ApiError, never> =>
     })
   )
 
+// Consume exactly one terminal fee emission (Success or Failure) before invoking a signer,
+// preventing live fee-reload or client-refresh streams from re-dispatching a transaction.
+const takeFirstTerminalFee = <E, A>(source$: LiveData<E, A>): LiveData<E, A> =>
+  source$.pipe(
+    RxOp.filter((rd) => RD.isSuccess(rd) || RD.isFailure(rd)),
+    RxOp.take(1),
+    RxOp.startWith(RD.pending)
+  )
+
 export const sendTx$ = ({
   walletType,
   asset,
@@ -88,6 +98,7 @@ export const sendTx$ = ({
   allowOwnerOffCurve,
   destinationTag,
   sendMax,
+  exactAmount,
   selectedUtxos,
   utxoSelectionPreferences,
   useNodeFeeRate = false,
@@ -99,14 +110,14 @@ export const sendTx$ = ({
   switch (chain) {
     case BTCChain:
       return FP.pipe(
-        BTC.feesWithRates$(sender, memo),
+        takeFirstTerminalFee(BTC.feesWithRates$(sender, memo)),
         liveData.mapLeft((error) => ({
           errorId: ErrorId.GET_FEES,
           msg: error?.message ?? error.toString()
         })),
         liveData.chain(({ rates }) =>
           FP.pipe(
-            utxoFeeRate$(BTCChain, rates[feeOption], useNodeFeeRate, nodeFeeRateProtocol),
+            takeFirstTerminalFee(utxoFeeRate$(BTCChain, rates[feeOption], useNodeFeeRate, nodeFeeRateProtocol)),
             liveData.mapLeft(feeRateError),
             liveData.chain((feeRate) =>
               BTC.sendTx({
@@ -131,20 +142,66 @@ export const sendTx$ = ({
       )
 
     case ETHChain:
-      return ETH.sendTx({ walletType, asset, recipient, amount, memo, feeOption, walletAccount, walletIndex, hdMode })
+      return ETH.sendTx({
+        walletType,
+        asset,
+        recipient,
+        amount,
+        memo,
+        feeOption,
+        walletAccount,
+        walletIndex,
+        hdMode,
+        exactAmount
+      })
 
     case ARBChain:
-      return ARB.sendTx({ walletType, asset, recipient, amount, memo, feeOption, walletAccount, walletIndex, hdMode })
+      return ARB.sendTx({
+        walletType,
+        asset,
+        recipient,
+        amount,
+        memo,
+        feeOption,
+        walletAccount,
+        walletIndex,
+        hdMode,
+        exactAmount
+      })
 
     case AVAXChain:
-      return AVAX.sendTx({ walletType, asset, recipient, amount, memo, feeOption, walletAccount, walletIndex, hdMode })
+      return AVAX.sendTx({
+        walletType,
+        asset,
+        recipient,
+        amount,
+        memo,
+        feeOption,
+        walletAccount,
+        walletIndex,
+        hdMode,
+        exactAmount
+      })
 
     case BASEChain:
-      return BASE.sendTx({ walletType, asset, recipient, amount, memo, feeOption, walletAccount, walletIndex, hdMode })
+      return BASE.sendTx({
+        walletType,
+        asset,
+        recipient,
+        amount,
+        memo,
+        feeOption,
+        walletAccount,
+        walletIndex,
+        hdMode,
+        exactAmount
+      })
 
     case SOLChain:
       return FP.pipe(
-        SOL.fees$({ recipient: recipient, amount, asset: asset as CompatibleAsset, memo, allowOwnerOffCurve }),
+        takeFirstTerminalFee(
+          SOL.fees$({ recipient: recipient, amount, asset: asset as CompatibleAsset, memo, allowOwnerOffCurve })
+        ),
         liveData.mapLeft((error) => ({
           errorId: ErrorId.GET_FEES,
           msg: error?.message ?? error.toString()
@@ -166,7 +223,18 @@ export const sendTx$ = ({
         })
       )
     case BSCChain:
-      return BSC.sendTx({ walletType, asset, recipient, amount, memo, feeOption, walletAccount, walletIndex, hdMode })
+      return BSC.sendTx({
+        walletType,
+        asset,
+        recipient,
+        amount,
+        memo,
+        feeOption,
+        walletAccount,
+        walletIndex,
+        hdMode,
+        exactAmount
+      })
 
     case THORChain:
       return THOR.sendTx({ walletType, amount, asset, memo, recipient, walletAccount, walletIndex, hdMode })
@@ -190,7 +258,7 @@ export const sendTx$ = ({
 
     case GAIAChain:
       return FP.pipe(
-        COSMOS.fees$(),
+        takeFirstTerminalFee(COSMOS.fees$()),
         liveData.mapLeft((error) => ({
           errorId: ErrorId.GET_FEES,
           msg: error?.message ?? error.toString()
@@ -215,7 +283,7 @@ export const sendTx$ = ({
 
     case DOGEChain:
       return FP.pipe(
-        DOGE.feesWithRates$(sender, memo),
+        takeFirstTerminalFee(DOGE.feesWithRates$(sender, memo)),
         // Error -> ApiError
         liveData.mapLeft((error) => ({
           errorId: ErrorId.GET_FEES,
@@ -223,7 +291,7 @@ export const sendTx$ = ({
         })),
         liveData.chain(({ rates }) =>
           FP.pipe(
-            utxoFeeRate$(DOGEChain, rates[feeOption], useNodeFeeRate, nodeFeeRateProtocol),
+            takeFirstTerminalFee(utxoFeeRate$(DOGEChain, rates[feeOption], useNodeFeeRate, nodeFeeRateProtocol)),
             liveData.mapLeft(feeRateError),
             liveData.chain((feeRate) =>
               DOGE.sendTx({
@@ -249,14 +317,14 @@ export const sendTx$ = ({
 
     case BCHChain:
       return FP.pipe(
-        BCH.feesWithRates$(sender, memo),
+        takeFirstTerminalFee(BCH.feesWithRates$(sender, memo)),
         liveData.mapLeft((error) => ({
           errorId: ErrorId.GET_FEES,
           msg: error?.message ?? error.toString()
         })),
         liveData.chain(({ rates }) =>
           FP.pipe(
-            utxoFeeRate$(BCHChain, rates[feeOption], useNodeFeeRate, nodeFeeRateProtocol),
+            takeFirstTerminalFee(utxoFeeRate$(BCHChain, rates[feeOption], useNodeFeeRate, nodeFeeRateProtocol)),
             liveData.mapLeft(feeRateError),
             liveData.chain((feeRate) =>
               BCH.sendTx({
@@ -281,7 +349,7 @@ export const sendTx$ = ({
       )
     case LTCChain:
       return FP.pipe(
-        LTC.feesWithRates$(sender, memo),
+        takeFirstTerminalFee(LTC.feesWithRates$(sender, memo)),
         liveData.mapLeft((error) => ({
           errorId: ErrorId.GET_FEES,
           msg: error?.message ?? error.toString()
@@ -289,7 +357,7 @@ export const sendTx$ = ({
         liveData.chain(({ rates }) =>
           FP.pipe(
             // replaces `Math.floor`, which turned LTC's sub-1 estimates into a 0 fee rate
-            utxoFeeRate$(LTCChain, rates[feeOption], useNodeFeeRate, nodeFeeRateProtocol),
+            takeFirstTerminalFee(utxoFeeRate$(LTCChain, rates[feeOption], useNodeFeeRate, nodeFeeRateProtocol)),
             liveData.mapLeft(feeRateError),
             liveData.chain((feeRate) =>
               LTC.sendTx({
@@ -314,14 +382,14 @@ export const sendTx$ = ({
       )
     case DASHChain:
       return FP.pipe(
-        DASH.feesWithRates$(sender, memo),
+        takeFirstTerminalFee(DASH.feesWithRates$(sender, memo)),
         liveData.mapLeft((error) => ({
           errorId: ErrorId.GET_FEES,
           msg: error?.message ?? error.toString()
         })),
         liveData.chain(({ rates }) =>
           FP.pipe(
-            utxoFeeRate$(DASHChain, rates[feeOption], useNodeFeeRate, nodeFeeRateProtocol),
+            takeFirstTerminalFee(utxoFeeRate$(DASHChain, rates[feeOption], useNodeFeeRate, nodeFeeRateProtocol)),
             liveData.mapLeft(feeRateError),
             liveData.chain((feeRate) =>
               DASH.sendTx({
@@ -346,7 +414,7 @@ export const sendTx$ = ({
       )
     case ZECChain:
       return FP.pipe(
-        ZEC.feesWithRates$(sender, memo),
+        takeFirstTerminalFee(ZEC.feesWithRates$(sender, memo)),
         liveData.mapLeft((error) => ({
           errorId: ErrorId.GET_FEES,
           msg: error?.message ?? error.toString()
@@ -397,7 +465,8 @@ export const sendPoolTx$ = ({
   memo,
   feeOption = DEFAULT_FEE_OPTION,
   protocol,
-  sendMax
+  sendMax,
+  expiry
 }: SendPoolTxParams): TxHashLD => {
   const { chain } = getAssetChain(asset, protocol)
   if (!isSupportedChain(chain)) return txFailure$(`${chain} is not enabled`)
@@ -414,7 +483,8 @@ export const sendPoolTx$ = ({
         walletAccount,
         walletIndex,
         hdMode,
-        feeOption
+        feeOption,
+        expiry
       })
     case ARBChain:
       return ARB.sendPoolTx$({
@@ -427,7 +497,8 @@ export const sendPoolTx$ = ({
         walletAccount,
         walletIndex,
         hdMode,
-        feeOption
+        feeOption,
+        expiry
       })
     case AVAXChain:
       return AVAX.sendPoolTx$({
@@ -440,7 +511,8 @@ export const sendPoolTx$ = ({
         walletAccount,
         walletIndex,
         hdMode,
-        feeOption
+        feeOption,
+        expiry
       })
     case BASEChain:
       return BASE.sendPoolTx$({
@@ -453,7 +525,8 @@ export const sendPoolTx$ = ({
         walletAccount,
         walletIndex,
         hdMode,
-        feeOption
+        feeOption,
+        expiry
       })
     case BSCChain:
       return BSC.sendPoolTx$({
@@ -466,7 +539,8 @@ export const sendPoolTx$ = ({
         walletAccount,
         walletIndex,
         hdMode,
-        feeOption
+        feeOption,
+        expiry
       })
 
     case THORChain:
