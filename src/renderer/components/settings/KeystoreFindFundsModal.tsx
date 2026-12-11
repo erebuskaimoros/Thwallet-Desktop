@@ -220,7 +220,7 @@ export const KeystoreFindFundsModal = ({ open, chain, network, onClose }: Props)
       setCustomRD(RD.failure(new Error(intl.formatMessage({ id: 'settings.wallet.hd.find.locked' }))))
       return
     }
-    if (!validateDerivationPath(path).valid) {
+    if (!validateDerivationPath(path, chain).valid) {
       setCustomRD(RD.failure(new Error(intl.formatMessage({ id: 'settings.wallet.hd.customPath.invalid' }))))
       return
     }
@@ -245,7 +245,7 @@ export const KeystoreFindFundsModal = ({ open, chain, network, onClose }: Props)
   const hits = RD.isSuccess(scanRD) ? scanRD.value : []
   const selected = hits.find((h) => h.key === selectedKey)
   const customTrimmed = customPath.trim()
-  const customValid = customTrimmed.length === 0 || validateDerivationPath(customTrimmed).valid
+  const customValid = customTrimmed.length === 0 || validateDerivationPath(customTrimmed, chain).valid
   const customWarnDesc =
     customTrimmed.length > 0 && customValid ? warnDerivationPath(customTrimmed, chain, network) : undefined
   const displayAsset = nativeAssetForChain(chain)

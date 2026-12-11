@@ -129,8 +129,8 @@ export const getChainDerivationPath = (
       }
     case SOLChain:
       return {
-        path: `m/44'/501'/${account}'/0/${index}`,
-        description: `Solana (m/44'/501'/${account}'/0/${index})`
+        path: `m/44'/501'/${account}'/${index}'`,
+        description: `Solana (m/44'/501'/${account}'/${index}')`
       }
     case ZECChain:
       return {
@@ -152,15 +152,40 @@ export const getChainDerivationPath = (
 }
 
 /**
- * Split a full BIP32 path into its rootDerivationPath prefix (ending in `/`) and
- * the trailing address index. e.g. `m/44'/931'/0'/0/5` → `{ prefix: "m/44'/931'/0'/0/", index: 5 }`.
- * Hardened final segments (`…/9'`) are rejected — xchain clients take a non-hardened walletIndex.
+ * Split a full BIP32/SLIP-0010 path into its rootDerivationPath prefix (ending in `/`) and
+ * the trailing address index.
+ * - For secp256k1 chains: `m/44'/931'/0'/0/5` → `{ prefix: "m/44'/931'/0'/0/", index: 5 }`.
+ *   Hardened final segments (`…/9'`) are rejected — secp256k1 xchain clients append a non-hardened walletIndex.
+ * - For Solana (Ed25519 SLIP-0010): `m/44'/501'/0'/0'` → `{ prefix: "m/44'/501'/0'/", index: 0 }`.
+ *   Final segment MUST be hardened — `@xchainjs/xchain-solana` appends `${walletIndex}'`.
  */
-const splitPathPrefixIndex = (fullPath: string): { prefix: string; index: number } => {
+const MAX_BIP32_INDEX = 2 ** 31 - 1
+
+const splitPathPrefixIndex = (fullPath: string, requireHardenedFinal = false): { prefix: string; index: number } => {
   const trimmed = fullPath.trim()
   const lastSlash = trimmed.lastIndexOf('/')
+  if (lastSlash <= 0 || !trimmed.startsWith('m/')) {
+    throw new Error(`Invalid derivation path: ${fullPath}`)
+  }
   const prefix = trimmed.slice(0, lastSlash + 1)
   const lastSeg = trimmed.slice(lastSlash + 1)
+  if (requireHardenedFinal) {
+    const segs = trimmed.slice(2).split('/')
+    for (const seg of segs) {
+      if (!seg.endsWith("'")) {
+        throw new Error(`Hardened final path segment is required for SLIP-0010 Ed25519 paths: ${seg}`)
+      }
+      const rawSeg = seg.slice(0, -1)
+      if (!/^\d+$/.test(rawSeg)) {
+        throw new Error(`Invalid hardened path segment: ${seg}`)
+      }
+      const n = Number(rawSeg)
+      if (!Number.isInteger(n) || n < 0 || n > MAX_BIP32_INDEX) {
+        throw new Error(`Hardened path segment out of uint31 range: ${seg}`)
+      }
+    }
+    return { prefix, index: Number(lastSeg.slice(0, -1)) }
+  }
   if (lastSeg.endsWith("'")) {
     throw new Error(`Hardened final path segment is not supported: ${lastSeg}`)
   }
@@ -181,17 +206,20 @@ export const getKeystoreDerivation = (
   chain: Chain,
   settings: KeystoreChainHDSettings
 ): { rootDerivationPaths: RootDerivationPaths; walletIndex: number } => {
+  const requireHardenedFinal = chain === SOLChain
   const custom = settings.customPath?.trim()
   if (custom && custom.length > 0) {
-    const { prefix, index } = splitPathPrefixIndex(custom)
+    const { prefix, index } = splitPathPrefixIndex(custom, requireHardenedFinal)
     return {
       rootDerivationPaths: { [Network.Mainnet]: prefix, [Network.Testnet]: prefix, [Network.Stagenet]: prefix },
       walletIndex: index
     }
   }
   const prefixFor = (network: Network): string =>
-    splitPathPrefixIndex(getChainDerivationPath(chain, settings.account, settings.index, network, settings.hdMode).path)
-      .prefix
+    splitPathPrefixIndex(
+      getChainDerivationPath(chain, settings.account, settings.index, network, settings.hdMode).path,
+      requireHardenedFinal
+    ).prefix
   return {
     rootDerivationPaths: {
       [Network.Mainnet]: prefixFor(Network.Mainnet),

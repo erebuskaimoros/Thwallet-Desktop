@@ -5,12 +5,15 @@ import { function as FP, option as O } from 'fp-ts'
 import * as Rx from 'rxjs'
 import * as RxOp from 'rxjs/operators'
 
+import { getKeystoreDerivation } from '../../../shared/utils/derivationPath'
 import { envOrDefault } from '../../../shared/utils/env'
 import { isError } from '../../../shared/utils/guard'
+import { DEFAULT_KEYSTORE_CHAIN_HD_SETTINGS } from '../../../shared/wallet/types'
 import { logger } from '../../helpers/logger'
 import { clientNetwork$ } from '../app/service'
 import * as C from '../clients'
 import { keystoreService } from '../wallet/keystore'
+import { keystoreChainHDSettings$ } from '../wallet/keystoreHDSettings'
 import { getPhrase } from '../wallet/util'
 import { Client$, ClientState, ClientState$ } from './types'
 
@@ -26,23 +29,27 @@ const defaultClientUrls = (): Record<Network, string[]> => {
   }
 }
 
+const hdSettings$ = keystoreChainHDSettings$(SOLChain)
+
 /**
- * Stream to create an observable `XrdchainClient` depending on existing phrase in keystore
+ * Stream to create an observable `SolClient` depending on existing phrase in keystore
  *
- * Whenever a phrase has been added to keystore, a new `XrdchainClient` will be created.
+ * Whenever a phrase has been added to keystore, a new `SolClient` will be created.
  * By the other hand: Whenever a phrase has been removed, `ClientState` is set to `initial`
- * A `XrdchainClient` will never be created as long as no phrase is available
+ * A `SolClient` will never be created as long as no phrase is available
  */
 const clientState$: ClientState$ = FP.pipe(
-  Rx.combineLatest([keystoreService.keystoreState$, clientNetwork$]),
-  RxOp.switchMap(([keystore, network]): ClientState$ =>
+  Rx.combineLatest([keystoreService.keystoreState$, clientNetwork$, hdSettings$]),
+  RxOp.switchMap(([keystore, network, hdSettings]): ClientState$ =>
     Rx.of(
       FP.pipe(
         getPhrase(keystore),
         O.map<string, ClientState>((phrase) => {
           try {
+            const { rootDerivationPaths } = getKeystoreDerivation(SOLChain, hdSettings)
             const solInitParams = {
               ...defaultSolanaParams,
+              rootDerivationPaths,
               network: network,
               phrase: phrase,
               clientUrls: defaultClientUrls()
@@ -93,15 +100,22 @@ const readOnlyClientState$: ClientState$ = FP.pipe(
 
 const readOnlyClient$: Client$ = readOnlyClientState$.pipe(RxOp.map(RD.toOption), RxOp.shareReplay(1))
 
-/**
- * `Address`
- */
-const address$: C.WalletAddress$ = C.address$(client$, SOLChain)
+const addressHDSettings$ = hdSettings$.pipe(
+  RxOp.map((s) => {
+    const { walletIndex } = getKeystoreDerivation(SOLChain, s ?? DEFAULT_KEYSTORE_CHAIN_HD_SETTINGS)
+    return { hdMode: s.hdMode, account: s.account, index: walletIndex }
+  })
+)
 
 /**
  * `Address`
  */
-const addressUI$: C.WalletAddress$ = C.addressUI$(client$, SOLChain)
+const address$: C.WalletAddress$ = C.address$(client$, SOLChain, addressHDSettings$)
+
+/**
+ * `Address`
+ */
+const addressUI$: C.WalletAddress$ = C.addressUI$(client$, SOLChain, addressHDSettings$)
 
 /**
  * Explorer url depending on selected network

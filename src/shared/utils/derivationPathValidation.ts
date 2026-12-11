@@ -1,4 +1,5 @@
 import { Network } from '@xchainjs/xchain-client'
+import { SOLChain } from '@xchainjs/xchain-solana'
 import { Chain } from '@xchainjs/xchain-util'
 
 import { getChainDerivationPath } from './derivationPath'
@@ -24,11 +25,12 @@ export type DerivationPathWarning = {
  * Structural BIP32 validation. Blocking: an invalid path must never reach the
  * client layer. Accepts e.g. `m/44'/60'/0'/0/0`.
  */
-export const validateDerivationPath = (path: string): DerivationPathValidation => {
+export const validateDerivationPath = (path: string, chain?: Chain): DerivationPathValidation => {
   const p = path.trim()
   if (p.length === 0) return { valid: false, error: 'empty' }
   const parts = p.split('/')
   if (parts[0] !== 'm' || parts.length < 2) return { valid: false, error: 'format' }
+  const requireAllHardened = chain === SOLChain
   const segs = parts.slice(1)
   for (let i = 0; i < segs.length; i++) {
     const seg = segs[i]
@@ -37,8 +39,13 @@ export const validateDerivationPath = (path: string): DerivationPathValidation =
     const numericSegment = seg.endsWith("'") ? seg.slice(0, -1) : seg
     const n = Number(numericSegment)
     if (!Number.isInteger(n) || n < 0 || n > MAX_PATH_SEGMENT) return { valid: false, error: 'range' }
-    // Final segment must be non-hardened — clients derive walletIndex as a plain index
-    if (i === segs.length - 1 && seg.endsWith("'")) return { valid: false, error: 'format' }
+    if (requireAllHardened) {
+      // SLIP-0010 Ed25519 (Solana) requires every segment hardened (e.g. m/44'/501'/0'/0')
+      if (!seg.endsWith("'")) return { valid: false, error: 'format' }
+    } else {
+      // Final segment must be non-hardened — secp256k1 clients derive walletIndex as a plain index
+      if (i === segs.length - 1 && seg.endsWith("'")) return { valid: false, error: 'format' }
+    }
   }
   return { valid: true }
 }
@@ -52,7 +59,7 @@ const coinTypeOf = (path: string): string | undefined => path.trim().split('/').
  * `1'`). Returns an i18n message descriptor, or `undefined` when nothing looks off.
  */
 export const warnDerivationPath = (path: string, chain: Chain, network: Network): DerivationPathWarning | undefined => {
-  if (!validateDerivationPath(path).valid) return undefined
+  if (!validateDerivationPath(path, chain).valid) return undefined
   const coinType = coinTypeOf(path)
   if (!coinType) return undefined
 

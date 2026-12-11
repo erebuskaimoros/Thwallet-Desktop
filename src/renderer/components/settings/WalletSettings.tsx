@@ -1001,7 +1001,8 @@ export const WalletSettings = (props: Props): JSX.Element => {
               chain === BCHChain ||
               chain === DOGEChain ||
               chain === DASHChain ||
-              chain === ZECChain) && <KeystoreHDSettingsPanel chain={chain} network={network} />}
+              chain === ZECChain ||
+              chain === SOLChain) && <KeystoreHDSettingsPanel chain={chain} network={network} />}
           {!isVultisig && oLedger && isEnabledLedger(chain, network) && isSupportedChain(chain)
             ? renderLedgerAddress(chain, oLedger, `${chain}-${type}-${address}`)
             : !isVultisig && renderLedgerNotSupported}

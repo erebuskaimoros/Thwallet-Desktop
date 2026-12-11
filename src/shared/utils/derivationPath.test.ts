@@ -1,9 +1,10 @@
 import { BTCChain } from '@xchainjs/xchain-bitcoin'
 import { Network } from '@xchainjs/xchain-client'
 import { ETHChain } from '@xchainjs/xchain-ethereum'
+import { SOLChain } from '@xchainjs/xchain-solana'
 import { THORChain } from './chainIds'
 
-import { getKeystoreDerivation } from './derivationPath'
+import { getChainDerivationPath, getKeystoreDerivation } from './derivationPath'
 
 describe('shared/utils/derivationPath — getKeystoreDerivation', () => {
   it('THOR default account/index → standard prefix + index 0', () => {
@@ -54,7 +55,7 @@ describe('shared/utils/derivationPath — getKeystoreDerivation', () => {
     expect(walletIndex).toBe(9)
   })
 
-  it('rejects custom paths with a hardened final segment', () => {
+  it('rejects custom paths with a hardened final segment on secp256k1 chains', () => {
     expect(() =>
       getKeystoreDerivation(ETHChain, {
         hdMode: 'default',
@@ -63,5 +64,45 @@ describe('shared/utils/derivationPath — getKeystoreDerivation', () => {
         customPath: "m/44'/60'/0'/0/9'"
       })
     ).toThrow(/Hardened final path segment/)
+  })
+
+  it('SOL default account/index → m/44\'/501\'/0\'/0\' (Thwallet Mobile parity)', () => {
+    expect(getChainDerivationPath(SOLChain, 0, 0).path).toBe("m/44'/501'/0'/0'")
+    const { rootDerivationPaths, walletIndex } = getKeystoreDerivation(SOLChain, {
+      hdMode: 'default',
+      account: 0,
+      index: 0
+    })
+    expect(rootDerivationPaths[Network.Mainnet]).toBe("m/44'/501'/0'/")
+    expect(walletIndex).toBe(0)
+  })
+
+  it('SOL customPath supports legacy 3-segment hardened path and rejects unhardened final segment', () => {
+    const legacy = getKeystoreDerivation(SOLChain, {
+      hdMode: 'default',
+      account: 0,
+      index: 0,
+      customPath: "m/44'/501'/0'"
+    })
+    expect(legacy.rootDerivationPaths[Network.Mainnet]).toBe("m/44'/501'/")
+    expect(legacy.walletIndex).toBe(0)
+
+    expect(() =>
+      getKeystoreDerivation(SOLChain, {
+        hdMode: 'default',
+        account: 0,
+        index: 0,
+        customPath: "m/44'/501'/0'/0"
+      })
+    ).toThrow(/Hardened final path segment is required/)
+
+    expect(() =>
+      getKeystoreDerivation(SOLChain, {
+        hdMode: 'default',
+        account: 0,
+        index: 0,
+        customPath: "m/44'/501'/0/0'"
+      })
+    ).toThrow(/Hardened final path segment is required/)
   })
 })
