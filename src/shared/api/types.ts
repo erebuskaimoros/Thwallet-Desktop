@@ -173,9 +173,13 @@ export type ApiFileStoreService<T> = {
   exists: () => Promise<boolean>
 }
 
-// RemoteData itself tells us about the loading state
-// Option inside of RD tells us if there is a new version after succeed checking for updates
-export type AppUpdateRD = RD.RemoteData<Error, O.Option<string>>
+// Explicit status for app update checks so disabled builds do not report "No update available"
+export type AppUpdateStatus =
+  | { status: 'disabled' }
+  | { status: 'up-to-date' }
+  | { status: 'available'; version: string }
+
+export type AppUpdateRD = RD.RemoteData<Error, AppUpdateStatus>
 
 // Promise with a version string inside
 // If there is no new version Promise will be rejected

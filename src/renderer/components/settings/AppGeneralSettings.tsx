@@ -4,11 +4,12 @@ import * as RD from '@devexperts/remote-data-ts'
 import { CpuChipIcon } from '@heroicons/react/24/outline'
 import { Network } from '@xchainjs/xchain-client'
 import { clsx } from 'clsx'
-import { function as FP, array as A, option as O } from 'fp-ts'
+import { function as FP, array as A } from 'fp-ts'
 import { useObservableState } from 'observable-hooks'
 import { useIntl } from 'react-intl'
 import { useNavigate } from 'react-router-dom'
 
+import { AppUpdateRD } from '../../../shared/api/types'
 import { Locale } from '../../../shared/i18n/types'
 import { useWalletContext } from '../../contexts/WalletContext'
 import { LOCALE_LABELS, LOCALES } from '../../i18n'
@@ -29,7 +30,7 @@ type Props = {
   changeLocale: (locale: Locale) => void
   network: Network
   changeNetwork: (network: Network) => void
-  appUpdateState: RD.RemoteData<Error, O.Option<string>>
+  appUpdateState: AppUpdateRD
   checkForUpdates: FP.Lazy<void>
   goToReleasePage: (version: string) => void
 }
@@ -165,25 +166,34 @@ export const AppGeneralSettings = (props: Props) => {
         () => ({
           ...commonProps
         }),
-        (oVersion) => ({
-          ...commonProps,
-          ...FP.pipe(
-            oVersion,
-            O.fold(
-              () => ({
-                onClick: checkForUpdates
-              }),
-              (version) => ({
-                onClick: () => goToReleasePage(version),
-                children: (
-                  <>
-                    {intl.formatMessage({ id: 'update.link' })} <ExternalLinkIcon className="ml-2 text-turquoise" />
-                  </>
-                )
-              })
-            )
-          )
-        })
+        (updateStatus) => {
+          if (updateStatus.status === 'available') {
+            return {
+              ...commonProps,
+              onClick: () => goToReleasePage(updateStatus.version),
+              children: (
+                <>
+                  {intl.formatMessage({ id: 'update.link' })} <ExternalLinkIcon className="ml-2 text-turquoise" />
+                </>
+              )
+            }
+          }
+          if (updateStatus.status === 'disabled') {
+            return {
+              ...commonProps,
+              onClick: () => goToReleasePage(''),
+              children: (
+                <>
+                  {intl.formatMessage({ id: 'update.link' })} <ExternalLinkIcon className="ml-2 text-turquoise" />
+                </>
+              )
+            }
+          }
+          return {
+            ...commonProps,
+            onClick: checkForUpdates
+          }
+        }
       )
     )
   }, [appUpdateState, checkForUpdates, goToReleasePage, intl])
@@ -198,10 +208,19 @@ export const AppGeneralSettings = (props: Props) => {
           ({ message }) => (
             <Label color="error">{intl.formatMessage({ id: 'update.checkFailed' }, { error: message })}</Label>
           ),
-          O.fold(
-            () => <Label color="dark">{intl.formatMessage({ id: 'update.noUpdate' })}</Label>,
-            (version) => <Label color="dark">{intl.formatMessage({ id: 'update.description' }, { version })}</Label>
-          )
+          (updateStatus) => {
+            if (updateStatus.status === 'disabled') {
+              return <Label color="gray">{intl.formatMessage({ id: 'update.disabled' })}</Label>
+            }
+            if (updateStatus.status === 'available') {
+              return (
+                <Label color="dark">
+                  {intl.formatMessage({ id: 'update.description' }, { version: updateStatus.version })}
+                </Label>
+              )
+            }
+            return <Label color="dark">{intl.formatMessage({ id: 'update.noUpdate' })}</Label>
+          }
         )
       ),
     [appUpdateState, intl]

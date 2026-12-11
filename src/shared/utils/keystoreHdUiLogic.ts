@@ -1,5 +1,5 @@
 import { Network } from '@xchainjs/xchain-client'
-
+import { SOLChain } from '@xchainjs/xchain-solana'
 import { Chain } from '@xchainjs/xchain-util'
 
 import { KeystoreChainHDSettings } from '../wallet/types'
@@ -69,11 +69,25 @@ export const UTXO_HD_PROFILES: HdProfileCard[] = [
   }
 ]
 
+export const SOL_HD_PROFILES: HdProfileCard[] = [
+  {
+    id: 'solana',
+    titleId: 'settings.wallet.hd.profile.solana',
+    hintId: 'settings.wallet.hd.profile.solana.hint'
+  },
+  {
+    id: 'solanaLegacy',
+    titleId: 'settings.wallet.hd.profile.solanaLegacy',
+    hintId: 'settings.wallet.hd.profile.solanaLegacy.hint'
+  }
+]
+
 export const profilesForChain = (chain: Chain): HdProfileCard[] => {
   if (isEvmHdScanChain(chain)) return EVM_HD_PROFILES
   if (chain === THORChain) return THOR_HD_PROFILES
   if (chain === MAYAChain) return MAYA_HD_PROFILES
   if (chain === BTCChain) return BTC_HD_PROFILES
+  if (chain === SOLChain) return SOL_HD_PROFILES
   if (isUtxoStandardHdScanChain(chain)) return UTXO_HD_PROFILES
   return []
 }
@@ -82,6 +96,7 @@ export const defaultProfileForChain = (chain: Chain): HdProfileOption => {
   if (chain === THORChain) return 'thor'
   if (chain === MAYAChain) return 'maya'
   if (chain === BTCChain) return 'p2wpkh'
+  if (chain === SOLChain) return 'solana'
   if (isUtxoStandardHdScanChain(chain)) return 'utxo'
   return 'metamask'
 }

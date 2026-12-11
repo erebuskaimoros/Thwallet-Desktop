@@ -4,6 +4,7 @@ import { BASEChain } from '@xchainjs/xchain-base'
 import { BCHChain } from '@xchainjs/xchain-bitcoincash'
 import { BSCChain } from '@xchainjs/xchain-bsc'
 import { ETHChain } from '@xchainjs/xchain-ethereum'
+import { SOLChain } from '@xchainjs/xchain-solana'
 
 import { Chain } from '@xchainjs/xchain-util'
 
@@ -65,7 +66,17 @@ export const normalizeHdScanRange = (start: number, end: number): HdScanIndexRan
  * - Other UTXO: utxo (single BIP formula per chain)
  */
 export type HdScanProfile =
-  'metamask' | 'ledgerlive' | 'legacy' | 'thor' | 'maya' | 'p2wpkh' | 'p2tr' | 'utxo' | 'custom'
+  | 'metamask'
+  | 'ledgerlive'
+  | 'legacy'
+  | 'thor'
+  | 'maya'
+  | 'p2wpkh'
+  | 'p2tr'
+  | 'utxo'
+  | 'solana'
+  | 'solanaLegacy'
+  | 'custom'
 
 export type HdScanCandidate = {
   settings: KeystoreChainHDSettings
@@ -133,11 +144,27 @@ export const getBtcHdScanCandidates = (
 export const getUtxoStandardHdScanCandidates = (range: HdScanIndexRange = DEFAULT_HD_SCAN_RANGE): HdScanCandidate[] =>
   candidatesForRange('utxo', range, (index) => ({ hdMode: 'default', account: 0, index }))
 
+/**
+ * Solana SLIP-0010 Ed25519 profiles:
+ * - solana (Thwallet / Phantom / Solflare standard): m/44'/501'/0'/{index}'
+ * - solanaLegacy (legacy ASGARDEX 3-segment path): m/44'/501'/{index}'
+ */
+export const getSolHdScanCandidates = (
+  profile: 'solana' | 'solanaLegacy',
+  range: HdScanIndexRange = DEFAULT_HD_SCAN_RANGE
+): HdScanCandidate[] =>
+  candidatesForRange(profile, range, (index) =>
+    profile === 'solanaLegacy'
+      ? { hdMode: 'default', account: 0, index: 0, customPath: `m/44'/501'/${index}'` }
+      : { hdMode: 'default', account: 0, index }
+  )
+
 export const chainSupportsHdScan = (chain: Chain): boolean =>
   isEvmHdScanChain(chain) ||
   chain === THORChain ||
   chain === MAYAChain ||
   chain === BTCChain ||
+  chain === SOLChain ||
   isUtxoStandardHdScanChain(chain)
 
 export const getHdScanCandidates = (
@@ -161,6 +188,10 @@ export const getHdScanCandidates = (
   }
   if (chain === BTCChain) {
     if (profile === 'p2wpkh' || profile === 'p2tr') return getBtcHdScanCandidates(profile, range)
+    return []
+  }
+  if (chain === SOLChain) {
+    if (profile === 'solana' || profile === 'solanaLegacy') return getSolHdScanCandidates(profile, range)
     return []
   }
   if (isUtxoStandardHdScanChain(chain)) {

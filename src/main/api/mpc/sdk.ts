@@ -2,9 +2,8 @@
  * Vultisig SDK Singleton
  *
  * SDK runs in Main Process ONLY - never import in renderer.
- * Native/default: FileStorage at ~/.vultisig.
- * Flatpak: FileStorage at VULTISIG_DIR (APP_DATA_DIR/vultisig) so the store is
- * sandbox-writable; host ~/.vultisig is only used as a RO migration source.
+ * Always pins FileStorage at Thwallet's own isolated VULTISIG_DIR (APP_DATA_DIR/vultisig)
+ * on every platform so Thwallet vaults never share or mutate upstream ASGARDEX's ~/.vultisig.
  */
 
 import type { Vultisig } from '@vultisig/sdk'
@@ -25,8 +24,6 @@ export function takeLastPasswordRequiredVaultId(): string | undefined {
 
 // Password cache TTL (5 minutes)
 const PASSWORD_CACHE_TTL = 5 * 60 * 1000
-
-const isFlatpak = (): boolean => Boolean(process.env.FLATPAK_ID)
 
 /**
  * Runtime FileStorage ctor — exported by node/electron builds of the SDK but
@@ -66,22 +63,17 @@ export async function initializeSDK(): Promise<Vultisig> {
     // to enumerate them; it only FIRES on cache miss, which our flow
     // (unlockVault → passwordCache → operations) avoids.
     //
-    // Flatpak: do not use default ~/.vultisig (host path is RO for migration only
-    // and is not sandbox-writable). Pin storage under APP_DATA_DIR instead.
-    // SDK ≥3.0.0 honors VULTISIG_CONFIG_DIR for default storage; still pass
-    // FileStorage basePath so Flatpak does not depend on that env.
-    let storage: unknown
-    if (isFlatpak()) {
-      if (!FileStorage) {
-        throw new Error('FileStorage is not available from @vultisig/sdk in this runtime')
-      }
-      storage = new FileStorage({ basePath: VULTISIG_DIR })
-      log.info(`[MPC SDK] Flatpak storage basePath=${VULTISIG_DIR}`)
+    // Always isolate Thwallet's Vultisig vault storage under VULTISIG_DIR (APP_DATA_DIR/vultisig)
+    // on every platform so native and Flatpak builds never share ~/.vultisig with upstream ASGARDEX.
+    if (!FileStorage) {
+      throw new Error('FileStorage is not available from @vultisig/sdk in this runtime')
     }
+    const storage = new FileStorage({ basePath: VULTISIG_DIR })
+    log.info(`[MPC SDK] Isolated Thwallet Vultisig storage basePath=${VULTISIG_DIR}`)
 
     const instance = new Vultisig({
       // FileStorage implements Storage at runtime; default d.ts omits the ctor.
-      ...(storage ? { storage: storage as never } : {}),
+      storage: storage as never,
       passwordCache: {
         defaultTTL: PASSWORD_CACHE_TTL
       },

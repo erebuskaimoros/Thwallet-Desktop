@@ -325,7 +325,12 @@ type OneClickMessageKey =
 
 export type OneClickMessages = { [key in OneClickMessageKey]: string }
 
-type UpdateMessagesKeys = 'update.description' | 'update.link' | 'update.checkFailed' | 'update.noUpdate'
+type UpdateMessagesKeys =
+  | 'update.description'
+  | 'update.link'
+  | 'update.checkFailed'
+  | 'update.noUpdate'
+  | 'update.disabled'
 
 export type UpdateMessages = { [key in UpdateMessagesKeys]: string }
 
@@ -1371,6 +1376,10 @@ type SettingMessageKey =
   | 'settings.wallet.hd.profile.p2tr.hint'
   | 'settings.wallet.hd.profile.utxo'
   | 'settings.wallet.hd.profile.utxo.hint'
+  | 'settings.wallet.hd.profile.solana'
+  | 'settings.wallet.hd.profile.solana.hint'
+  | 'settings.wallet.hd.profile.solanaLegacy'
+  | 'settings.wallet.hd.profile.solanaLegacy.hint'
   | 'settings.wallet.storeAddress.info'
   | 'settings.thornode.node.error.url'
   | 'settings.thornode.node.error.unhealthy'

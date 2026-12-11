@@ -86,6 +86,10 @@ const settings: SettingMessages = {
   'settings.wallet.hd.profile.p2tr.hint': "Сканирует индексы 0–4 на m/86'/0'/0'/0/n",
   'settings.wallet.hd.profile.utxo': 'Стандартный путь',
   'settings.wallet.hd.profile.utxo.hint': 'Сканирует стандартные BIP-индексы адресов цепи (аккаунт 0)',
+  'settings.wallet.hd.profile.solana': 'Solana (стандарт)',
+  'settings.wallet.hd.profile.solana.hint': "Сканирует стандартный путь m/44'/501'/0'/n' (Thwallet / Phantom)",
+  'settings.wallet.hd.profile.solanaLegacy': 'Solana (устаревший 3-сегментный)',
+  'settings.wallet.hd.profile.solanaLegacy.hint': "Сканирует устаревший путь ASGARDEX m/44'/501'/n'",
   'settings.wallet.storeAddress.info':
     'Сохраните ваши доверенные адреса в локальном хранилище, они будут перечислены под цепью или в представлении отправки',
   'settings.thornode.node.error.unhealthy': 'THORNode API кажется нездоровым при проверке "{endpoint}"',

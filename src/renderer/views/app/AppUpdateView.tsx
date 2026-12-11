@@ -1,7 +1,6 @@
 import { useEffect, useMemo } from 'react'
 
 import * as RD from '@devexperts/remote-data-ts'
-import { function as FP, option as O } from 'fp-ts'
 
 import { ExternalUrl } from '../../../shared/const'
 import { AppUpdate, AppUpdateModalProps } from '../../components/app'
@@ -23,23 +22,17 @@ export const AppUpdateView = () => {
     }
   }, [checkForUpdates])
 
-  const updateModalProps = useMemo(
-    () =>
-      FP.pipe(
-        appUpdater,
-        RD.toOption,
-        O.flatten,
-        O.fold(
-          (): AppUpdateModalProps => ({ isOpen: false }),
-          (version): AppUpdateModalProps => ({
-            isOpen: true,
-            goToUpdates: () => window.apiUrl.openExternal(`${ExternalUrl.GITHUB_RELEASE}${version}`),
-            version,
-            close: resetAppUpdater
-          })
-        )
-      ),
-    [appUpdater, resetAppUpdater]
-  )
+  const updateModalProps = useMemo((): AppUpdateModalProps => {
+    if (RD.isSuccess(appUpdater) && appUpdater.value.status === 'available') {
+      const { version } = appUpdater.value
+      return {
+        isOpen: true,
+        goToUpdates: () => window.apiUrl.openExternal(`${ExternalUrl.GITHUB_RELEASE}${version}`),
+        version,
+        close: resetAppUpdater
+      }
+    }
+    return { isOpen: false }
+  }, [appUpdater, resetAppUpdater])
   return <AppUpdate {...updateModalProps} />
 }

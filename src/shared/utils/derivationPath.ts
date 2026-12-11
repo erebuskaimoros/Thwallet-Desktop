@@ -16,7 +16,7 @@ import { Chain } from '@xchainjs/xchain-util'
 import { getDerivationPath as getEvmDerivationPath } from '../evm/ledger'
 import { EvmHDMode } from '../evm/types'
 import { UtxoHDMode } from '../utxo/types'
-import { HDMode, KeystoreChainHDSettings } from '../wallet/types'
+import { HDMode, KeystoreChainHDSettings, WalletType } from '../wallet/types'
 import { THORChain, MAYAChain, GAIAChain, BTCChain, DASHChain, DOGEChain, LTCChain, ZECChain } from './chainIds'
 
 export type ChainDerivationInfo = {
@@ -32,7 +32,8 @@ export const getChainDerivationPath = (
   account: number,
   index: number,
   network: Network = Network.Mainnet,
-  hdMode?: HDMode
+  hdMode?: HDMode,
+  walletType?: WalletType
 ): ChainDerivationInfo => {
   const coinType = network === Network.Testnet ? "1'" : "0'"
 
@@ -128,6 +129,12 @@ export const getChainDerivationPath = (
         description: `Ripple (m/44'/144'/${account}'/0/${index})`
       }
     case SOLChain:
+      if (walletType === WalletType.Ledger) {
+        return {
+          path: `m/44'/501'/${account}'/0/${index}'`,
+          description: `Solana Ledger (m/44'/501'/${account}'/0/${index}')`
+        }
+      }
       return {
         path: `m/44'/501'/${account}'/${index}'`,
         description: `Solana (m/44'/501'/${account}'/${index}')`

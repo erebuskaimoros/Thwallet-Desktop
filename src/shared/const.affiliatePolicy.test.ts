@@ -1,10 +1,19 @@
 import fs from 'fs'
 import path from 'path'
 
+import * as RD from '@devexperts/remote-data-ts'
 import { Network } from '@xchainjs/xchain-client'
 import { assetFromStringEx } from '@xchainjs/xchain-util'
 
-import { Action, getProtocolPoolMemo, getSwapMemo, updateMemo } from '../renderer/helpers/memoHelper'
+import { registerAppCheckUpdatedHandler } from '../main/api/appUpdate'
+import {
+  Action,
+  assertZeroAffiliateSwapMemo,
+  getProtocolPoolMemo,
+  getSwapMemo,
+  hasSwapMemoAffiliate,
+  updateMemo
+} from '../renderer/helpers/memoHelper'
 import {
   ASGARDEX_ADDRESS,
   ASGARDEX_AFFILIATE_BROKERS_ADDRESS,
@@ -100,5 +109,42 @@ describe('Thwallet Desktop zero-affiliate policy', () => {
       expect(content, `${relPath} must not set affiliateAddress`).not.toMatch(/affiliateAddress\s*:/)
       expect(content, `${relPath} must not set affiliateBps: 0`).not.toMatch(/affiliateBps\s*:\s*\d/)
     }
+  })
+
+  it('rejects arbitrary affiliate swap memos (not just :dx:<bps>) at execution time', () => {
+    expect(hasSwapMemoAffiliate('=:ETH.ETH:0x9858effd232b4033e47d90003d41ec34ecaeda94:100/1/0')).toBe(false)
+    expect(hasSwapMemoAffiliate('=:ETH.ETH:0x9858effd232b4033e47d90003d41ec34ecaeda94:100/1/0:ss:50')).toBe(true)
+    expect(hasSwapMemoAffiliate('s:ETH.ETH:0x9858effd232b4033e47d90003d41ec34ecaeda94:100/1/0::15')).toBe(true)
+    expect(() =>
+      assertZeroAffiliateSwapMemo('=:ETH.ETH:0x9858effd232b4033e47d90003d41ec34ecaeda94:100/1/0:customaff:25')
+    ).toThrow(/affiliate fee/i)
+    expect(() =>
+      assertZeroAffiliateSwapMemo('=:ETH.ETH:0x9858effd232b4033e47d90003d41ec34ecaeda94:100/1/0')
+    ).not.toThrow()
+  })
+
+  it('isolates Vultisig storage to Thwallet VULTISIG_DIR and never mounts or auto-imports ~/.vultisig', () => {
+    const repoRoot = path.resolve(__dirname, '../..')
+    const sdkSrc = fs.readFileSync(path.join(repoRoot, 'src/main/api/mpc/sdk.ts'), 'utf-8')
+    const migrationSrc = fs.readFileSync(path.join(repoRoot, 'src/main/api/storageMigration.ts'), 'utf-8')
+    const builderCfg = fs.readFileSync(path.join(repoRoot, '.electronbuildrc.config.js'), 'utf-8')
+
+    expect(sdkSrc).toContain('new FileStorage({ basePath: VULTISIG_DIR })')
+    expect(sdkSrc).not.toContain('if (isFlatpak())')
+    expect(migrationSrc).not.toContain("'.vultisig'")
+    expect(builderCfg).not.toContain('--filesystem=~/.vultisig')
+  })
+
+  it('returns an explicit disabled status from the app updater instead of claiming up-to-date', async () => {
+    let handler: (() => Promise<unknown>) | undefined
+    registerAppCheckUpdatedHandler({
+      handle: (_channel: string, fn: () => Promise<unknown>) => {
+        handler = fn
+      }
+    } as unknown as Parameters<typeof registerAppCheckUpdatedHandler>[0])
+
+    expect(handler).toBeDefined()
+    const result = await handler!()
+    expect(result).toEqual(RD.success({ status: 'disabled' }))
   })
 })

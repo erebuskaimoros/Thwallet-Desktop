@@ -18,7 +18,10 @@ export const AppGeneralSettingsView = (): JSX.Element => {
   const currentLocale = useObservableState(locale$, DEFAULT_LOCALE)
 
   const goToReleasePage = useCallback(
-    (version: string) => window.apiUrl.openExternal(`${ExternalUrl.GITHUB_RELEASE}${version}`),
+    (version: string) =>
+      window.apiUrl.openExternal(
+        version ? `${ExternalUrl.GITHUB_RELEASE}${version}` : `${ExternalUrl.GITHUB_REPO}/releases`
+      ),
     []
   )
 

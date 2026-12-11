@@ -87,6 +87,10 @@ const settings: SettingMessages = {
   'settings.wallet.hd.profile.p2tr.hint': "Scannt Adressindizes 0–4 auf m/86'/0'/0'/0/n",
   'settings.wallet.hd.profile.utxo': 'Standardpfad',
   'settings.wallet.hd.profile.utxo.hint': 'Scannt die Standard-BIP-Adressindizes der Chain (Konto 0)',
+  'settings.wallet.hd.profile.solana': 'Solana (Standard)',
+  'settings.wallet.hd.profile.solana.hint': "Scannt den Standardpfad m/44'/501'/0'/n' (Thwallet / Phantom)",
+  'settings.wallet.hd.profile.solanaLegacy': 'Solana (Legacy 3-Segment)',
+  'settings.wallet.hd.profile.solanaLegacy.hint': "Scannt den Legacy-ASGARDEX-Pfad m/44'/501'/n'",
   'settings.wallet.storeAddress.info':
     'Speichern Sie Ihre vertrauenswürdigen Adressen im lokalen Speicher, sie werden unter der Kette oder in der Sendeansicht aufgelistet',
   'settings.thornode.node.error.unhealthy':

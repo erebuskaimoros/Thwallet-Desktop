@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import { Network } from '@xchainjs/xchain-client'
-
+import { SOLChain } from '@xchainjs/xchain-solana'
 import { Chain } from '@xchainjs/xchain-util'
 import clsx from 'clsx'
 import { useObservableState } from 'observable-hooks'
@@ -36,6 +36,7 @@ const profileLabelId = (chain: Chain, settings: KeystoreChainHDSettings) => {
       ? ('settings.wallet.hd.profile.p2tr' as const)
       : ('settings.wallet.hd.profile.p2wpkh' as const)
   }
+  if (chain === SOLChain) return 'settings.wallet.hd.profile.solana' as const
   if (isUtxoStandardHdScanChain(chain)) return 'settings.wallet.hd.profile.utxo' as const
   if (isEvmHdScanChain(chain)) {
     switch (settings.hdMode) {

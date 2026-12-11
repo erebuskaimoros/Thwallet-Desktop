@@ -10,6 +10,7 @@ import { Network } from '@xchainjs/xchain-client'
 import { AssetDOGE, DOGEChain } from '@xchainjs/xchain-doge'
 import { AssetETH, ETHChain } from '@xchainjs/xchain-ethereum'
 import { AssetLTC, LTCChain } from '@xchainjs/xchain-litecoin'
+import { SOLAsset, SOLChain } from '@xchainjs/xchain-solana'
 
 import { AnyAsset, baseToAsset, Chain, formatAssetAmountCurrency } from '@xchainjs/xchain-util'
 import clsx from 'clsx'
@@ -104,6 +105,7 @@ const nativeAssetForChain = (chain: Chain): AnyAsset | undefined => {
   if (chain === DOGEChain) return AssetDOGE
   if (chain === DASHChain) return AssetDASH
   if (chain === ZECChain) return AssetZEC
+  if (chain === SOLChain) return SOLAsset
   return undefined
 }
 

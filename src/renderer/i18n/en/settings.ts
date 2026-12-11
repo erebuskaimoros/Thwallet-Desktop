@@ -92,6 +92,10 @@ const settings: SettingMessages = {
   'settings.wallet.hd.profile.p2tr.hint': "Scans address indexes 0–4 on m/86'/0'/0'/0/n",
   'settings.wallet.hd.profile.utxo': 'Standard path',
   'settings.wallet.hd.profile.utxo.hint': 'Scans the chain’s standard BIP address indexes (account 0)',
+  'settings.wallet.hd.profile.solana': 'Solana (standard)',
+  'settings.wallet.hd.profile.solana.hint': "Scans Thwallet / Phantom standard path m/44'/501'/0'/n'",
+  'settings.wallet.hd.profile.solanaLegacy': 'Solana (legacy 3-segment)',
+  'settings.wallet.hd.profile.solanaLegacy.hint': "Scans legacy ASGARDEX path m/44'/501'/n'",
   'settings.wallet.storeAddress.info':
     'Save your Trusted addresses to local storage, they will be listed under the chain or in send view',
   'settings.thornode.node.error.unhealthy': 'THORNode API seems to be unhealthy by checking "{endpoint}"',

@@ -87,6 +87,10 @@ const settings: SettingMessages = {
   'settings.wallet.hd.profile.p2tr.hint': "Escanea índices 0–4 en m/86'/0'/0'/0/n",
   'settings.wallet.hd.profile.utxo': 'Ruta estándar',
   'settings.wallet.hd.profile.utxo.hint': 'Escanea los índices de dirección BIP estándar de la cadena (cuenta 0)',
+  'settings.wallet.hd.profile.solana': 'Solana (estándar)',
+  'settings.wallet.hd.profile.solana.hint': "Escanea la ruta estándar m/44'/501'/0'/n' (Thwallet / Phantom)",
+  'settings.wallet.hd.profile.solanaLegacy': 'Solana (heredado 3 segmentos)',
+  'settings.wallet.hd.profile.solanaLegacy.hint': "Escanea la ruta heredada de ASGARDEX m/44'/501'/n'",
   'settings.wallet.storeAddress.info':
     'Guarde sus direcciones de confianza en el almacenamiento local, se enumerarán bajo la cadena o en la vista de envío',
   'settings.thornode.node.error.unhealthy': 'THORNodo API parece no ser saludable comprobando "{endpoint}"',

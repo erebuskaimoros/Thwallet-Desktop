@@ -4,7 +4,8 @@ const update: UpdateMessages = {
   'update.description': 'नया संस्करण {version} उपलब्ध है',
   'update.link': 'रिलीज़ पेज',
   'update.checkFailed': 'अपडेट की जाँच के दौरान त्रुटि: {error}',
-  'update.noUpdate': 'कोई अपडेट उपलब्ध नहीं है'
+  'update.noUpdate': 'कोई अपडेट उपलब्ध नहीं है',
+  'update.disabled': 'इस बिल्ड में स्वचालित अपडेट जांच अक्षम है'
 }
 
 export default update

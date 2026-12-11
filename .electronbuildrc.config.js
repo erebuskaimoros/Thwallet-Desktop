@@ -153,11 +153,9 @@ module.exports = {
       '--talk-name=org.freedesktop.Notifications',
       // Hardware wallet (Ledger) USB access via host udev/USB devices
       '--device=all',
-      // Read-only access to the native Thwallet config dir only (never mount ASGARDEX host config).
-      '--filesystem=~/.config/Thwallet:ro',
-      // Vultisig SDK default store (native deb/AppImage). RO import only —
-      // live Flatpak vaults go under app config (APP_DATA_DIR/vultisig).
-      '--filesystem=~/.vultisig:ro'
+      // Read-only access to the native Thwallet config dir only (never mount ASGARDEX host config
+      // or shared ~/.vultisig — live Vultisig vaults stay isolated under APP_DATA_DIR/vultisig).
+      '--filesystem=~/.config/Thwallet:ro'
     ]
   },
   // Publishing disabled until Thwallet-owned signed releases are configured.

@@ -636,7 +636,8 @@ export const WalletSettings = (props: Props): JSX.Element => {
                   ? `${getEvmDerivationPath(walletAddress.walletAccount, walletAddress.hdMode as EvmHDMode)}${
                       walletAddress.walletIndex
                     }`
-                  : getChainDerivationPath(chain, walletAccount, walletIndex, network, walletAddress.hdMode).path}
+                  : getChainDerivationPath(chain, walletAccount, walletIndex, network, walletAddress.hdMode, WalletType.Ledger)
+                      .path}
               </div>
             </div>
           </>

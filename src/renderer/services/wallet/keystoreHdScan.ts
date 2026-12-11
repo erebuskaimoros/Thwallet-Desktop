@@ -8,6 +8,7 @@ import { Client as DogeClient, DOGEChain, AssetDOGE, defaultDogeParams } from '@
 import { Client as EthClient, ETHChain, AssetETH } from '@xchainjs/xchain-ethereum'
 import { Client as LtcClient, LTCChain, AssetLTC, defaultLtcParams } from '@xchainjs/xchain-litecoin'
 import { Client as MayaClient, defaultClientConfig as mayaDefaultConfig } from '@xchainjs/xchain-mayachain'
+import { Client as SolClient, SOLChain, SOLAsset, defaultSolanaParams } from '@xchainjs/xchain-solana'
 import { Client as ThorClient, defaultClientConfig as thorDefaultConfig } from '@xchainjs/xchain-thorchain'
 import { AnyAsset, BaseAmount, baseAmount, Chain } from '@xchainjs/xchain-util'
 import * as Rx from 'rxjs'
@@ -343,6 +344,23 @@ const ctxForChain = async (
   if (chain === ZECChain) {
     const { Client, defaultZECParams } = await import('@xchainjs/xchain-zcash')
     return makeUtxoCtx(ZECChain, phrase, network, AssetZEC, 'ZEC', Client, defaultZECParams)
+  }
+  if (chain === SOLChain) {
+    return {
+      chain: SOLChain,
+      phrase,
+      network,
+      rpcUrl: '',
+      nativeAsset: SOLAsset,
+      assetTicker: 'SOL',
+      createClient: (p, net, _rpc, rootDerivationPaths) =>
+        new SolClient({
+          ...defaultSolanaParams,
+          rootDerivationPaths,
+          network: net,
+          phrase: p
+        })
+    }
   }
   return null
 }

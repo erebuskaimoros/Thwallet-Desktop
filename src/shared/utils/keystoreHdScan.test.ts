@@ -1,10 +1,12 @@
 import { BTCChain } from '@xchainjs/xchain-bitcoin'
 import { ETHChain } from '@xchainjs/xchain-ethereum'
+import { SOLChain } from '@xchainjs/xchain-solana'
 
 import { describe, expect, it } from 'vitest'
 import { THORChain } from './chainIds'
 
-import { getChainDerivationPath } from './derivationPath'
+import { getChainDerivationPath, getKeystoreDerivation } from './derivationPath'
+import { WalletType } from '../wallet/types'
 import {
   candidateKey,
   chainSupportsHdScan,
@@ -114,6 +116,28 @@ describe('keystoreHdScan', () => {
     expect(chainSupportsHdScan(MAYAChain)).toBe(true)
     expect(getHdScanCandidates(MAYAChain, 'maya').map((c) => c.settings.index)).toEqual([0, 1, 2, 3, 4])
     expect(getHdScanCandidates(MAYAChain, 'thor')).toHaveLength(0)
+  })
+
+  it('supports Solana standard and legacy 3-segment recovery profiles and displays actual Ledger path', () => {
+    expect(chainSupportsHdScan(SOLChain)).toBe(true)
+    const std = getHdScanCandidates(SOLChain, 'solana', { start: 0, end: 2 })
+    expect(std).toHaveLength(3)
+    expect(std[0].settings).toEqual({ hdMode: 'default', account: 0, index: 0 })
+    expect(getKeystoreDerivation(SOLChain, std[0].settings).rootDerivationPaths.mainnet).toBe("m/44'/501'/0'/")
+
+    const legacy = getHdScanCandidates(SOLChain, 'solanaLegacy', { start: 0, end: 2 })
+    expect(legacy).toHaveLength(3)
+    expect(legacy[0].settings.customPath).toBe("m/44'/501'/0'")
+    expect(getKeystoreDerivation(SOLChain, legacy[0].settings)).toMatchObject({
+      walletIndex: 0,
+      rootDerivationPaths: { mainnet: "m/44'/501'/" }
+    })
+
+    // Keystore displays m/44'/501'/0'/0'; Ledger displays its actual m/44'/501'/0'/0/0' path
+    expect(getChainDerivationPath(SOLChain, 0, 0).path).toBe("m/44'/501'/0'/0'")
+    expect(getChainDerivationPath(SOLChain, 0, 0, undefined, undefined, WalletType.Ledger).path).toBe(
+      "m/44'/501'/0'/0/0'"
+    )
   })
 
   it('custom path settings', () => {

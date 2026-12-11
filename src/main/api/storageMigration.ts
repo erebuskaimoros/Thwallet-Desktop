@@ -106,13 +106,14 @@ const hostStorageCandidates = (): string[] => {
 }
 
 /**
- * Host Vultisig FileStorage dirs (SDK default is ~/.vultisig).
+ * Host Vultisig FileStorage dirs owned exclusively by native Thwallet Desktop.
+ * Never auto-import upstream ASGARDEX's shared ~/.vultisig directory.
  */
 const hostVultisigCandidates = (): string[] => {
   const home = os.homedir()
   return [
-    // Native .deb / AppImage (and any host write using SDK default path)
-    path.join(home, '.vultisig')
+    // Native .deb / AppImage Thwallet isolated Vultisig store only
+    path.join(home, '.config', APP_NAME, 'vultisig')
   ]
 }
 
