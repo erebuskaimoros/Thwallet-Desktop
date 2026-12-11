@@ -35,7 +35,6 @@ import debounce from 'lodash/debounce'
 import { useObservableState } from 'observable-hooks'
 import { useIntl } from 'react-intl'
 
-import { ASGARDEX_ADDRESS, getAsgardexThorname } from '../../../shared/const'
 import { DEFAULT_ENABLED_CHAINS, EnabledChain, isChainOfThor } from '../../../shared/utils/chain'
 import { AssetRuneNative, THORChain, AssetCacao, MAYAChain } from '../../../shared/utils/chainIds'
 import { isLedgerWallet } from '../../../shared/utils/guard'
@@ -515,20 +514,17 @@ export const TradeSwap = ({
   const swapMemo = useMemo(() => {
     return O.fold(
       () => '',
-      (recipientAddress: string) => {
-        const affiliateName = getAsgardexThorname(network)
-
-        return getSwapMemo({
+      (recipientAddress: string) =>
+        getSwapMemo({
           targetAsset,
           targetAddress: recipientAddress,
           streamingInterval,
           streamingQuantity,
-          affiliateName,
-          affiliateBps: 0
+          affiliateName: undefined,
+          affiliateBps: undefined
         })
-      }
     )(oRecipientAddress)
-  }, [oRecipientAddress, network, targetAsset, streamingInterval, streamingQuantity])
+  }, [oRecipientAddress, targetAsset, streamingInterval, streamingQuantity])
 
   const [swapFeesRD] = useObservableState<SwapFeesRD>(() => {
     return FP.pipe(
@@ -657,12 +653,11 @@ export const TradeSwap = ({
     () =>
       FP.pipe(
         sequenceTOption(oRecipientAddress, oSourceAssetWB),
-        O.map(([destinationAddress, { walletAddress }]) => {
+        O.map(([destinationAddress]) => {
           const fromAsset = sourceAsset
           const destinationAsset = targetAsset
           const amount = new CryptoAmount(convertBaseAmountDecimal(amountToSwapMax1e8, sourceAssetDecimal), sourceAsset)
           const address = destinationAddress
-          const affiliate = ASGARDEX_ADDRESS === walletAddress ? undefined : getAsgardexThorname(network)
           const streamingInt = streamingInterval
           const streaminQuant = streamingQuantity
           return {
@@ -672,9 +667,7 @@ export const TradeSwap = ({
             destinationAddress: address,
             streamingInterval: streamingInt,
             streamingQuantity: streaminQuant,
-            ...tradeQuoteTolerance(slipTolerance),
-            affiliateAddress: affiliate,
-            affiliateBps: 0
+            ...tradeQuoteTolerance(slipTolerance)
           }
         })
       ),
@@ -775,16 +768,13 @@ export const TradeSwap = ({
       sequenceTOption(oQuoteSwapData, oSourceAssetWB),
       O.fold(
         () => {
-          const affiliateName = getAsgardexThorname(network)
           const estimateThorDexSwap: QuoteSwapParams = {
             fromAsset: sourceAsset,
             destinationAsset: targetAsset,
             amount: new CryptoAmount(convertBaseAmountDecimal(amountToSwapMax1e8, sourceAssetDecimal), sourceAsset),
             streamingInterval: streamingInterval,
             streamingQuantity: streamingQuantity,
-            ...tradeQuoteTolerance(slipTolerance),
-            affiliateAddress: affiliateName,
-            affiliateBps: 0
+            ...tradeQuoteTolerance(slipTolerance)
           }
           const estimateSwap = estimateThorDexSwap
           if (!estimateSwap.amount.baseAmount.eq(baseAmount(0)) && lockedWallet) {

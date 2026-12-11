@@ -11,21 +11,16 @@ import {
   formatAssetAmountCurrency,
   CryptoAmount,
   AssetType,
-  Address,
-  assetAmount,
-  assetToBase,
-  assetFromStringEx
+  Address
 } from '@xchainjs/xchain-util'
 import { function as FP, option as O } from 'fp-ts'
 import { useObservableState } from 'observable-hooks'
 import * as RxOp from 'rxjs/operators'
 
-import { ASGARDEX_AFFILIATE_FEE_MIN, getAsgardexAffiliateFee, getAsgardexThorname } from '../../shared/const'
 import { isChainOfThor } from '../../shared/utils/chain'
 import { AssetRuneNative, AssetCacao } from '../../shared/utils/chainIds'
 import * as Utils from '../components/swap/Swap.utils'
-import { useOneClickContext } from '../contexts/OneClickContext'
-import { THORCHAIN_DECIMAL, isUSDAsset, convertBaseAmountDecimal } from '../helpers/assetHelper'
+import { isUSDAsset } from '../helpers/assetHelper'
 import { eqAsset } from '../helpers/fp/eq'
 import { getSwapMemo } from '../helpers/memoHelper'
 import * as PoolHelpers from '../helpers/poolHelper'
@@ -95,42 +90,29 @@ export const useSwapFees = ({
 }: UseSwapFeesParams): UseSwapFeesResult => {
   const pricePoolThor = usePricePool()
   const pricePoolMaya = usePricePoolMaya()
-  const { getOneClickUsdPrice } = useOneClickContext()
 
   const prevChainFees = useRef<O.Option<SwapFees>>(O.none)
-
-  const sourceChain = (
-    sourceAsset.type === AssetType.SYNTH
-      ? AssetCacao
-      : sourceAsset.type === AssetType.SECURED
-        ? AssetRuneNative
-        : sourceAsset
-  ).chain
 
   const zeroSwapFees = useMemo(
     () => getZeroSwapFees({ inAsset: sourceAsset, outAsset: targetAsset }),
     [sourceAsset, targetAsset]
   )
 
-  // Compute swap memo for fee calculation
+  // Compute fee-estimation swap memo without any affiliate fields (zero-affiliate policy)
   const swapMemo = useMemo(() => {
     return O.fold(
       () => '',
-      (recipientAddress: string) => {
-        const affiliateName = getAsgardexThorname(network)
-        const affiliateBps = getAsgardexAffiliateFee(network)
-
-        return getSwapMemo({
+      (recipientAddress: string) =>
+        getSwapMemo({
           targetAsset,
           targetAddress: recipientAddress,
           streamingInterval: streaming.interval,
           streamingQuantity: streaming.quantity,
-          affiliateName: affiliateName,
-          affiliateBps: affiliateName ? (affiliateBps ?? 0) : undefined
+          affiliateName: undefined,
+          affiliateBps: undefined
         })
-      }
     )(destinationAddress)
-  }, [destinationAddress, network, targetAsset, streaming.interval, streaming.quantity])
+  }, [destinationAddress, targetAsset, streaming.interval, streaming.quantity])
 
   const [swapFeesRD] = useObservableState<SwapFeesRD>(() => {
     return FP.pipe(
@@ -235,83 +217,11 @@ export const useSwapFees = ({
     return price ? `${price} (${fee})` : fee
   }, [oPriceSwapInFee, swapFees])
 
-  // Affiliate BPS check (does NOT depend on selectedQuote)
-  const affiliateBps: O.Option<boolean> = useMemo(() => {
-    if (amountToSwap.amount().isZero()) return O.none
-
-    let balanceUsdValue: BaseAmount
-    const thorBalanceUsdValue = PoolHelpers.getUSDValue({
-      balance: { asset: sourceAsset, amount: maxAmountToSwap },
-      poolDetails: poolDetailsThor,
-      pricePool: pricePoolThor
-    })
-
-    if (O.isSome(thorBalanceUsdValue)) {
-      balanceUsdValue = thorBalanceUsdValue.value
-    } else if (sourceAsset.chain === 'SOL' && sourceAsset.symbol === 'SOL') {
-      const avaxSolAsset = assetFromStringEx('AVAX.SOL-0xFE6B19286885a4F7F55AdAD09C3Cd1f906D2478F')
-      if (avaxSolAsset) {
-        const thorDecimalAmount = convertBaseAmountDecimal(maxAmountToSwap, THORCHAIN_DECIMAL)
-        balanceUsdValue = FP.pipe(
-          PoolHelpers.getUSDValue({
-            balance: { asset: avaxSolAsset, amount: thorDecimalAmount },
-            poolDetails: poolDetailsThor,
-            pricePool: pricePoolThor
-          }),
-          O.getOrElse(() => baseAmount(0, maxAmountToSwap.decimal))
-        )
-      } else {
-        balanceUsdValue = baseAmount(0, maxAmountToSwap.decimal)
-      }
-    } else if (isChainOfThor(sourceChain)) {
-      balanceUsdValue = baseAmount(0, maxAmountToSwap.decimal)
-    } else {
-      balanceUsdValue = FP.pipe(
-        PoolHelpersMaya.getUSDValue({
-          balance: { asset: sourceAsset, amount: maxAmountToSwap },
-          poolDetails: poolDetailsMaya,
-          pricePool: pricePoolMaya
-        }),
-        O.getOrElse(() => baseAmount(0, maxAmountToSwap.decimal))
-      )
-    }
-
-    if (balanceUsdValue.amount().isZero()) {
-      // Midgard/Maya pool USD prices unavailable (down, empty, or asset not pooled).
-      // Fall back to 1Click token list prices when possible.
-      //
-      // IMPORTANT: never return O.none here. useSwapQuote.fetchQuote bails while
-      // affiliateBps is none — historically that froze *all* protocols (Chainflip,
-      // OneClick, MAYA) whenever THOR Midgard failed, even though aggregator quotes
-      // hit Thornode/Chainflip/1Click APIs and do not need Midgard.
-      // Missing USD price → skip affiliate rather than block the swap page.
-      const oneClickUsdPrice = getOneClickUsdPrice(sourceAsset)
-      if (oneClickUsdPrice === undefined) return O.some(false)
-      balanceUsdValue = assetToBase(
-        assetAmount(baseToAsset(maxAmountToSwap).amount().multipliedBy(oneClickUsdPrice), THORCHAIN_DECIMAL)
-      )
-      if (balanceUsdValue.amount().isZero()) return O.some(false)
-    }
-
-    const affiliateFeeMinInUsdDecimals = assetToBase(assetAmount(ASGARDEX_AFFILIATE_FEE_MIN, balanceUsdValue.decimal))
-    if (balanceUsdValue.amount().lt(affiliateFeeMinInUsdDecimals.amount())) return O.some(false)
-    if (maxAmountToSwap.amount().isZero()) return O.none
-
-    const swapPercentage = amountToSwap.amount().div(maxAmountToSwap.amount())
-    const estimatedSwapUsdValue = balanceUsdValue.amount().multipliedBy(swapPercentage)
-    const shouldApplyBps = estimatedSwapUsdValue.gte(affiliateFeeMinInUsdDecimals.amount())
-    return O.some(shouldApplyBps)
-  }, [
-    amountToSwap,
-    maxAmountToSwap,
-    sourceAsset,
-    sourceChain,
-    poolDetailsThor,
-    pricePoolThor,
-    poolDetailsMaya,
-    pricePoolMaya,
-    getOneClickUsdPrice
-  ])
+  // Zero-affiliate policy: affiliate fees are never applied.
+  const affiliateBps: O.Option<boolean> = useMemo(
+    () => (amountToSwap.amount().isZero() ? O.none : O.some(false)),
+    [amountToSwap]
+  )
 
   return {
     swapFeesRD,

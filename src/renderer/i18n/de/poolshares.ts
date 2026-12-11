@@ -4,7 +4,7 @@ const poolShares: PoolSharesMessage = {
   'poolshares.ownership': 'Anteil',
   'poolshares.both.info': 'Beidseitiger Poolanteil ({asset} und {rune})',
   'poolshares.single.info': 'Einseitiger Poolanteil ({asset} oder {rune})',
-  'poolshares.single.notsupported': 'Einseitige Poolanteile ({asset} oder {rune}) werden in ASGARDEX nicht unterstützt'
+  'poolshares.single.notsupported': 'Einseitige Poolanteile ({asset} oder {rune}) werden in Thwallet nicht unterstützt'
 }
 
 export default poolShares

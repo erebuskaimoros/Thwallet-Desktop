@@ -105,7 +105,7 @@ const settings: SettingMessages = {
   'settings.privateData.subtitle': 'Оставайтесь скрытыми, оставайтесь в безопасности',
   'settings.ledgerMode.title': 'Режим Ledger',
   'settings.ledgerMode.subtitle': 'Использовать аппаратный кошелек без настройки keystore',
-  'settings.version.subtitle': 'Версия программного обеспечения Asgardex',
+  'settings.version.subtitle': 'Версия программного обеспечения Thwallet',
   'settings.chain.changeButton': 'Изменить цепочку',
   'settings.protocols.title': 'Протоколы',
   'settings.protocols.subtitle': 'Выберите протоколы для оптимальной маршрутизации обмена.',

@@ -60,7 +60,7 @@ const deposit: DepositMessages = {
   'deposit.add.asymAssets.description':
     'Das Hinzufügen eines Assetpaares in den Pool ist nicht möglich, da Du bereits folgende(s) Asset(s) asymmetrisch (einseitig) hinzugefügt hast:',
   'deposit.add.asymAssets.recoveryDescription':
-    'Asymmetrisches (einseitiges) Hinzufügen von Assets ist aktuell in ASGARDEX Desktop noch nicht möglich. Aber Du hast die Möglichkeit, dieses Feature zwischenzeitlich in THORSwap zu nutzen, um die zuvor asymmetrisch hinzugefügten Assets zurückzuüberweisen',
+    'Asymmetrisches (einseitiges) Hinzufügen von Assets ist aktuell in Thwallet Desktop noch nicht möglich. Aber Du hast die Möglichkeit, dieses Feature zwischenzeitlich in THORSwap zu nutzen, um die zuvor asymmetrisch hinzugefügten Assets zurückzuüberweisen',
   'deposit.add.asymAssets.recoveryTitle': 'THORSwap',
   'deposit.add.assetMissmatch.title': 'Asset Diskrepanz',
   'deposit.add.assetMissmatch.description':

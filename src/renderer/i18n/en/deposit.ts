@@ -56,7 +56,7 @@ const deposit: DepositMessages = {
   'deposit.add.asymAssets.description':
     'Adding an asset pair symmetrical has been disabled due a previous asymmetrical deposit of following asset(s):',
   'deposit.add.asymAssets.recoveryDescription':
-    'Asymmetrical deposit is currently not supported in ASGARDEX desktop. However, you can use this feature in THORSwap to withdraw a previous asymmetrical deposit.',
+    'Asymmetrical deposit is currently not supported in Thwallet desktop. However, you can use this feature in THORSwap to withdraw a previous asymmetrical deposit.',
   'deposit.add.asymAssets.recoveryTitle': 'THORSwap',
   'deposit.add.assetMissmatch.title': 'Asset missmatch found',
   'deposit.add.assetMissmatch.description':

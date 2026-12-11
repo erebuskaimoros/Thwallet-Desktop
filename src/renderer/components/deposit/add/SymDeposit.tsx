@@ -20,7 +20,6 @@ import { useObservableState } from 'observable-hooks'
 import { useIntl } from 'react-intl'
 import * as RxOp from 'rxjs/operators'
 
-import { getAsgardexThorname } from '../../../../shared/const'
 import { AssetBTC, AssetCacao, AssetRuneNative } from '../../../../shared/utils/asset'
 import { chainToString, isChainOfMaya, isChainOfThor } from '../../../../shared/utils/chain'
 import { THORChain, CACAO_DECIMAL, MAYAChain } from '../../../../shared/utils/chainIds'
@@ -812,8 +811,6 @@ export const SymDeposit = (props: Props) => {
         O.map(({ poolAddress, dexAssetWB, assetWB }) => {
           const assetAddress = assetWB.walletAddress
           const runeAddress = dexAssetWB.walletAddress
-          const affiliateName = getAsgardexThorname(network)
-          const applyAffiliate = affiliateName === undefined ? '' : `:${affiliateName}:0`
 
           return {
             asset,
@@ -824,8 +821,8 @@ export const SymDeposit = (props: Props) => {
               asset: convertBaseAmountDecimal(assetAmountToDepositMax1e8, assetBalance.decimal)
             },
             memos: {
-              asset: getDepositMemo({ asset, address: runeAddress }).concat(`${applyAffiliate}`),
-              rune: getDepositMemo({ asset, address: assetAddress }).concat(`${applyAffiliate}`)
+              asset: getDepositMemo({ asset, address: runeAddress }),
+              rune: getDepositMemo({ asset, address: assetAddress })
             },
             runeWalletType: dexAssetWB.walletType,
             runeWalletAccount: dexAssetWB.walletAccount,

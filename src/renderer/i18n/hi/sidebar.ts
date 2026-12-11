@@ -1,10 +1,10 @@
 import { SidebarMessages } from '../types'
 
 const sidebar: SidebarMessages = {
-  'sidebar.tooltip.website': 'Asgardex वेबसाइट',
-  'sidebar.tooltip.github': 'Asgardex GitHub',
-  'sidebar.tooltip.discord': 'Asgardex Discord',
-  'sidebar.tooltip.twitter': 'Asgardex X',
+  'sidebar.tooltip.website': 'Thwallet वेबसाइट',
+  'sidebar.tooltip.github': 'Thwallet GitHub',
+  'sidebar.tooltip.discord': 'Thwallet Discord',
+  'sidebar.tooltip.twitter': 'Thwallet X',
   'sidebar.tooltip.license': 'MIT लाइसेंस',
   'sidebar.tooltip.commitHash': 'कमिट हैश',
   'sidebar.tooltip.playground': 'खेल का मैदान'

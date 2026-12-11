@@ -14,15 +14,12 @@ import BondsIcon from '../../assets/svg/icon-bonds.svg?react'
 import BranchIcon from '../../assets/svg/icon-branch.svg?react'
 import BugIcon from '../../assets/svg/icon-bug.svg?react'
 import SettingsIcon from '../../assets/svg/icon-cog.svg?react'
-import DiscordIcon from '../../assets/svg/icon-discord.svg?react'
 import FileIcon from '../../assets/svg/icon-file.svg?react'
 import GithubIcon from '../../assets/svg/icon-github.svg?react'
-import GlobeIcon from '../../assets/svg/icon-globe.svg?react'
 import HistoryIcon from '../../assets/svg/icon-history.svg?react'
 import PoolIcon from '../../assets/svg/icon-pools.svg?react'
 import PortfolioIcon from '../../assets/svg/icon-portfolio.svg?react'
 import SwapIcon from '../../assets/svg/icon-swap.svg?react'
-import TwitterIcon from '../../assets/svg/icon-twitter.svg?react'
 import WalletIcon from '../../assets/svg/icon-wallet.svg?react'
 import { useChainflipContext } from '../../contexts/ChainflipContext'
 import { useMayachainContext } from '../../contexts/MayachainContext'
@@ -265,24 +262,9 @@ export const SidebarComponent = memo(function SidebarComponent(props: Props): JS
         </div>
         <div className="flex flex-col items-center justify-center">
           <div className="flex items-center justify-center">
-            <FooterIcon url={ExternalUrl.ASGARDEX} onClick={clickIconHandler}>
-              <Tooltip title={intl.formatMessage({ id: 'sidebar.tooltip.website' })}>
-                <GlobeIcon className="h-5 w-5" />
-              </Tooltip>
-            </FooterIcon>
             <FooterIcon url={ExternalUrl.GITHUB_REPO} onClick={clickIconHandler}>
               <Tooltip title={intl.formatMessage({ id: 'sidebar.tooltip.github' })}>
                 <GithubIcon className="h-5 w-5" />
-              </Tooltip>
-            </FooterIcon>
-            <FooterIcon url={ExternalUrl.DISCORD} onClick={clickIconHandler}>
-              <Tooltip title={intl.formatMessage({ id: 'sidebar.tooltip.discord' })}>
-                <DiscordIcon className="h-5 w-5" />
-              </Tooltip>
-            </FooterIcon>
-            <FooterIcon url={ExternalUrl.TWITTER} onClick={clickIconHandler}>
-              <Tooltip title={intl.formatMessage({ id: 'sidebar.tooltip.twitter' })}>
-                <TwitterIcon className="h-5 w-5" />
               </Tooltip>
             </FooterIcon>
             <FooterIcon url={ExternalUrl.LICENSE} onClick={clickIconHandler}>

@@ -106,7 +106,7 @@ const settings: SettingMessages = {
   'settings.privateData.subtitle': '숨겨진 상태 유지, 안전하게 유지',
   'settings.ledgerMode.title': 'Ledger 모드',
   'settings.ledgerMode.subtitle': '키스토어 설정 없이 하드웨어 지갑 사용',
-  'settings.version.subtitle': 'Asgardex 소프트웨어 버전',
+  'settings.version.subtitle': 'Thwallet 소프트웨어 버전',
   'settings.chain.changeButton': '체인 변경',
   'settings.protocols.title': '프로토콜',
   'settings.protocols.subtitle': '최적의 스왑 라우팅을 위해 프로토콜을 선택하세요.',

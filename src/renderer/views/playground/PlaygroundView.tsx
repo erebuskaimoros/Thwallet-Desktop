@@ -60,7 +60,7 @@ export const PlaygroundView = (): JSX.Element => {
     <div className="rounded-lg bg-bg0 p-4 dark:bg-bg0d">
       <h1>Playground</h1>
       <h1>i18n</h1>
-      <h2>{intl.formatMessage({ id: 'common.greeting' }, { name: 'ASGARDEX' })}</h2>
+      <h2>{intl.formatMessage({ id: 'common.greeting' }, { name: 'Thwallet' })}</h2>
       <h1>Pools</h1>
       <h2>Raw data: {JSON.stringify(poolState)}</h2>
       <div className="flex items-center justify-end">

@@ -13,15 +13,7 @@ import { defaultArbParams } from '../../../shared/arb/const'
 import { defaultAvaxParams } from '../../../shared/avax/const'
 import { defaultBaseParams } from '../../../shared/base/const'
 import { defaultBscParams } from '../../../shared/bsc/const'
-import {
-  ASGARDEX_AFFILIATE_FEE,
-  ASGARDEX_ONECLICK_AFFILIATE_FEE,
-  ASGARDEX_THORNAME,
-  ASGARDEX_BROKER_URL,
-  ASGARDEX_AFFILIATE_BROKERS_ADDRESS,
-  ASGARDEX_ONECLICK_ANY_INPUT_ADDRESS,
-  ASGARDEX_ONECLICK_API_KEY
-} from '../../../shared/const'
+import { ASGARDEX_BROKER_URL, ASGARDEX_ONECLICK_API_KEY } from '../../../shared/const'
 import { defaultEthParams } from '../../../shared/ethereum/const'
 import { liquifyAggregatorConfig } from '../../helpers/liquifyEndpoints'
 import { logger } from '../../helpers/logger'
@@ -32,7 +24,7 @@ export const getEstimate = createAsyncThunk(
   async ({
     protocols,
     params,
-    useAffiliate,
+    useAffiliate: _useAffiliate,
     network
   }: {
     protocols: Protocol[]
@@ -60,68 +52,26 @@ export const getEstimate = createAsyncThunk(
         })
       })
 
-      // Validate broker URL - log warning instead of throwing
       const brokerUrl =
-        !ASGARDEX_BROKER_URL || typeof ASGARDEX_BROKER_URL !== 'string' || ASGARDEX_BROKER_URL.trim() === ''
-          ? (() => {
-              logger.warn(
-                'Invalid or missing broker URL: ASGARDEX_BROKER_URL must be a non-empty string, using empty string'
-              )
-              return ''
-            })()
-          : ASGARDEX_BROKER_URL
+        typeof ASGARDEX_BROKER_URL === 'string' && ASGARDEX_BROKER_URL.trim() !== '' ? ASGARDEX_BROKER_URL : ''
 
-      // Validate affiliate broker address pattern (Chainflip addresses start with 'cF')
-      const isValidChainflipAddress = (address: string): address is `cF${string}` => {
-        return typeof address === 'string' && address.length > 2 && address.startsWith('cF')
-      }
-
-      // Prepare affiliate brokers configuration
-      const affiliateBrokers = []
-      if (ASGARDEX_AFFILIATE_BROKERS_ADDRESS && isValidChainflipAddress(ASGARDEX_AFFILIATE_BROKERS_ADDRESS)) {
-        affiliateBrokers.push({
-          account: ASGARDEX_AFFILIATE_BROKERS_ADDRESS,
-          commissionBps: useAffiliate ? ASGARDEX_AFFILIATE_FEE : 0
-        })
-      } else {
-        logger.warn('Invalid or missing affiliate broker address, skipping affiliate broker configuration')
-      }
-
-      // ANY_INPUT collects every chain into one pot. Empty address sends no fee.
-      const oneClickAffiliate = useAffiliate ? ASGARDEX_ONECLICK_ANY_INPUT_ADDRESS : undefined
-
-      // Fetch estimates for all selected protocols
+      // Thwallet zero-affiliate policy: omit `affiliate` completely and pass empty
+      // `affiliateBrokers` so THORChain/MAYAChain/Chainflip/OneClick build fee-free memos
+      // with no upstream affiliate name or bps.
       const config = {
-        affiliate: {
-          basisPoints: useAffiliate ? ASGARDEX_AFFILIATE_FEE : 0,
-          affiliates: {
-            Thorchain: ASGARDEX_THORNAME,
-            Mayachain: ASGARDEX_THORNAME,
-            ...(oneClickAffiliate && { OneClick: oneClickAffiliate })
-          }
-        },
         protocols,
         wallet,
         network,
-        affiliateBrokers,
+        affiliateBrokers: [],
         ...liquifyAggregatorConfig(network),
-        ...(brokerUrl && { brokerUrl }), // Only include brokerUrl if it's non-empty
-        ...(ASGARDEX_ONECLICK_API_KEY && { oneClickApiKey: ASGARDEX_ONECLICK_API_KEY }),
-        oneClickReferral: 'asgardex'
+        ...(brokerUrl && { brokerUrl }),
+        ...(ASGARDEX_ONECLICK_API_KEY && { oneClickApiKey: ASGARDEX_ONECLICK_API_KEY })
       }
 
       aggregator.setConfiguration(config)
-      // The aggregator has one basisPoints value for every protocol. 1Click must
-      // request twice that, or its 50/50 split leaves AsgardEx half of the THOR fee.
-      if (oneClickAffiliate) {
-        const protocols = (aggregator as unknown as { protocols?: { name: string; affiliateBps?: number }[] }).protocols
-        const oneClick = protocols?.find((protocol) => protocol.name === 'OneClick')
-        if (oneClick) oneClick.affiliateBps = ASGARDEX_ONECLICK_AFFILIATE_FEE
-      }
 
       const estimate = await aggregator.estimateSwap(params)
 
-      // Return all estimates
       return estimate
     } catch (error) {
       logger.error(error)

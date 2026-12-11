@@ -25,58 +25,43 @@ import { DEFAULT_THORNODE_API_URLS, DEFAULT_THORNODE_RPC_URLS } from './thorchai
 import { DEFAULT_ENABLED_CHAINS, EnabledChain } from './utils/chain'
 import { envOrDefault } from './utils/env'
 
-export const ASGARDEX_ADDRESS = 'thor1rr6rahhd4sy76a7rdxkjaen2q4k4pw2g06w7qp'
+// Thwallet Desktop zero-affiliate policy:
+// Direct THORChain, MAYAChain, Chainflip, and OneClick swaps MUST NOT charge
+// a wallet affiliate fee or attach an upstream affiliate THORName (`dx`).
+// Network, liquidity, outbound, slip, and gas costs still apply.
+export const ASGARDEX_ADDRESS = ''
 // Lowercase productName; same identity as main-process APP_NAME.
 export const ASGARDEX_NAME = pkg.productName.toLowerCase()
 
-/** Requested affiliate fee in basis points (30 = 0.30%) for THORChain, MAYAChain, and Chainflip. */
-export const ASGARDEX_AFFILIATE_FEE = 30
-/**
- * 1Click splits appFees 50/50 and keeps at least 20 bps, so this request is twice
- * ASGARDEX_AFFILIATE_FEE. A 60 bps appFee leaves AsgardEx 30 bps.
- */
-export const ASGARDEX_ONECLICK_AFFILIATE_FEE = ASGARDEX_AFFILIATE_FEE * 2
-export const ASGARDEX_THORNAME = envOrDefault(import.meta.env.VITE_ASGARDEX_THORNAME, 'dx')
+/** Wallet affiliate fee in basis points — always 0 in Thwallet Desktop. */
+export const ASGARDEX_AFFILIATE_FEE = 0
+export const ASGARDEX_ONECLICK_AFFILIATE_FEE = 0
+export const ASGARDEX_THORNAME: string | undefined = undefined
 
-// Chainflip broker configuration
+// Chainflip broker URL (optional; affiliate brokers are permanently disabled)
 export const ASGARDEX_BROKER_URL = envOrDefault(import.meta.env.VITE_ASGARDEX_BROKER_URL, '')
-export const ASGARDEX_AFFILIATE_BROKERS_ADDRESS = envOrDefault(
-  import.meta.env.VITE_ASGARDEX_AFFILIATE_BROKERS_ADDRESS as `cF${string}`,
-  ''
-)
+export const ASGARDEX_AFFILIATE_BROKERS_ADDRESS = '' as const
 
-// OneClick (NEAR Intents) configuration
-// API key is optional — 1Click works anonymously but rate-limits more aggressively.
+// OneClick (NEAR Intents) optional API key (anonymous works; no affiliate fee pot)
 export const ASGARDEX_ONECLICK_API_KEY = envOrDefault(import.meta.env.VITE_ASGARDEX_ONECLICK_API_KEY, '')
+export const ASGARDEX_ONECLICK_ANY_INPUT_ADDRESS = ''
 
-// 1Click splits appFees 50/50 and keeps at least 20 bps. ASGARDEX_ONECLICK_AFFILIATE_FEE
-// (60) is what we send; the echoed partner share is about 30 bps.
-//
-// One deposit address from a 1Click ANY_INPUT quote. Every OneClick appFee is
-// credited here and 1Click sweeps the pot to one wallet. Empty means no OneClick fee.
-export const ASGARDEX_ONECLICK_ANY_INPUT_ADDRESS = envOrDefault(
-  import.meta.env.VITE_ASGARDEX_ONECLICK_ANY_INPUT_ADDRESS,
-  ''
-)
+export const getAsgardexThorname = (_network: Network): string | undefined => undefined
 
-export const getAsgardexThorname = (network: Network): string | undefined =>
-  network === Network.Mainnet ? ASGARDEX_THORNAME : undefined
+export const getAsgardexAffiliateFee = (_network: Network): number | undefined => undefined
 
-export const getAsgardexAffiliateFee = (network: Network): number | undefined =>
-  network === Network.Mainnet ? ASGARDEX_AFFILIATE_FEE : undefined
-
-// Affiliate Fee min apply value
-export const ASGARDEX_AFFILIATE_FEE_MIN = 1001
+// Affiliate Fee min apply value (never triggered under zero-affiliate policy)
+export const ASGARDEX_AFFILIATE_FEE_MIN = Number.POSITIVE_INFINITY
 
 export enum ExternalUrl {
   DOCSTHOR = 'https://docs.thorchain.org',
   DOCSMAYA = 'https://docs.mayaprotocol.com/',
-  DISCORD = 'https://discord.gg/bzvbD7tdZv',
-  GITHUB_REPO = `https://github.com/asgardex/asgardex-desktop`,
-  GITHUB_RELEASE = `https://github.com/asgardex/asgardex-desktop/releases/tag/v`,
-  TWITTER = 'https://x.com/asgardex',
-  ASGARDEX = 'https://asgardex.com',
-  LICENSE = 'https://github.com/asgardex/asgardex-desktop?tab=MIT-1-ov-file'
+  DISCORD = 'https://github.com/erebuskaimoros/Thwallet-Desktop',
+  GITHUB_REPO = `https://github.com/erebuskaimoros/Thwallet-Desktop`,
+  GITHUB_RELEASE = `https://github.com/erebuskaimoros/Thwallet-Desktop/releases/tag/v`,
+  TWITTER = 'https://github.com/erebuskaimoros/Thwallet-Desktop',
+  ASGARDEX = 'https://github.com/erebuskaimoros/Thwallet-Desktop',
+  LICENSE = 'https://github.com/erebuskaimoros/Thwallet-Desktop/blob/main/LICENSE'
 }
 
 export const INVALID_PATH_SEGMENT = /[\\/]|\.\./

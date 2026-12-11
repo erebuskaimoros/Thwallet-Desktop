@@ -108,7 +108,7 @@ const settings: SettingMessages = {
   'settings.privateData.subtitle': 'Versteckt bleiben, sicher bleiben',
   'settings.ledgerMode.title': 'Ledger-Modus',
   'settings.ledgerMode.subtitle': 'Hardware-Wallet ohne Keystore-Setup verwenden',
-  'settings.version.subtitle': 'Asgardex-Software-Version',
+  'settings.version.subtitle': 'Thwallet-Software-Version',
   'settings.chain.changeButton': 'Kette ändern',
   'settings.protocols.title': 'Protokolle',
   'settings.protocols.subtitle': 'Protokolle für optimales Swap-Routing auswählen',

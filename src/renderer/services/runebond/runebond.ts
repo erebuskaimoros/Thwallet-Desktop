@@ -55,12 +55,7 @@ export const RUNEBOND_LISTING_ADDRESS: Address = 'thor1xazgmh7sv0p393t9ntj6q9p52
 
 export const RUNEBOND_LISTING_MIN_AMOUNT: BaseAmount = baseAmount(10_000_000, THORCHAIN_DECIMAL)
 
-export const RUNEBOND_AFFILIATE_ADDRESS: O.Option<Address> = FP.pipe(
-  envOrDefault(import.meta.env.VITE_RUNEBOND_AFFILIATE_ADDRESS, '')
-    .trim()
-    .toLowerCase(),
-  O.fromPredicate((address) => address.startsWith('thor1'))
-)
+export const RUNEBOND_AFFILIATE_ADDRESS: O.Option<Address> = O.none
 
 const INTEGRATORS_URL = envOrDefault(import.meta.env.VITE_RUNEBOND_INTEGRATORS_URL, '')
 const INTEGRATORS_API_KEY = envOrDefault(import.meta.env.VITE_RUNEBOND_INTEGRATORS_API_KEY, '')

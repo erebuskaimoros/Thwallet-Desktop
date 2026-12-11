@@ -105,7 +105,7 @@ const settings: SettingMessages = {
   'settings.privateData.subtitle': 'छुपे रहें, सुरक्षित रहें',
   'settings.ledgerMode.title': 'Ledger मोड',
   'settings.ledgerMode.subtitle': 'कीस्टोर सेटअप के बिना हार्डवेयर वॉलेट का उपयोग करें',
-  'settings.version.subtitle': 'Asgardex सॉफ्टवेयर संस्करण',
+  'settings.version.subtitle': 'Thwallet सॉफ्टवेयर संस्करण',
   'settings.chain.changeButton': 'चेन बदलें',
   'settings.protocols.title': 'प्रोटोकॉल',
   'settings.protocols.subtitle': 'इष्टतम स्वैप रूटिंग के लिए प्रोटोकॉल चुनें।',

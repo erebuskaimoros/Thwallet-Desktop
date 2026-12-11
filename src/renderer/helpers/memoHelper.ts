@@ -3,7 +3,6 @@ import { Network } from '@xchainjs/xchain-client'
 import { Address, AnyAsset, AssetType, BaseAmount, Chain } from '@xchainjs/xchain-util'
 import { option as O } from 'fp-ts'
 
-import { getAsgardexThorname } from '../../shared/const'
 import { THORChain } from '../../shared/utils/chainIds'
 
 const DELIMITER = ':'
@@ -244,7 +243,7 @@ export const parseSwapMemoDestination = (memo: string): O.Option<Address> => {
   if (parts.length < 3) return O.none
 
   const fn = parts[0].trim().toLowerCase()
-  if (fn !== 'swap' && fn !== '=') return O.none
+  if (fn !== 'swap' && fn !== '=' && fn !== 's') return O.none
 
   const dest = parts[2]?.trim()
   return dest ? O.some(dest) : O.none
@@ -266,18 +265,10 @@ export const swapDestinationMatches = (a: Address, b: Address): boolean => {
   return isEvmLike(left) && isEvmLike(right) ? left.toLowerCase() === right.toLowerCase() : left === right
 }
 
-// With stagenet, remove all affiliate config from memo
-export const updateMemo = (memo: string, network: Network): string => {
+// Defense-in-depth: strip any legacy upstream `:dx:<bps>` affiliate suffix on all networks.
+export const updateMemo = (memo: string, _network: Network): string => {
   const pattern = /:dx:\d+$/
-  const replacement = ``
-
-  // Check if the string ends with ":dx:<number>" if its stagenet remove affiliate from memo
-  if (network === Network.Stagenet) {
-    return shortenMemo(memo.replace(pattern, replacement))
-  }
-
-  // If it doesn't end with ":dx:<number>", return the original memo
-  return shortenMemo(memo)
+  return shortenMemo(memo.replace(pattern, ''))
 }
 
 /**
@@ -331,14 +322,13 @@ export const getDepositMemo = ({
   short?: boolean
 }) => mkMemo([`${short ? '+' : 'ADD'}`, assetToMemoString(asset), address || null])
 
-export const getProtocolPoolMemo = ({ action, bps, network }: { action: Action; bps: number; network: Network }) => {
+export const getProtocolPoolMemo = ({ action, bps }: { action: Action; bps: number; network: Network }) => {
   const poolAction = action === Action.add ? `+` : '-'
 
   const memoParts = [`POOL${poolAction}`]
-  const affiliate = getAsgardexThorname(network) === undefined ? '' : `${getAsgardexThorname(network)}:0`
 
   if (action === Action.withdraw) {
-    memoParts.push(bps.toString(), affiliate)
+    memoParts.push(bps.toString())
   }
 
   return mkMemo(memoParts)

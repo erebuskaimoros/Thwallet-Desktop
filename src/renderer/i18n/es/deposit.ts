@@ -49,14 +49,14 @@ const deposit: DepositMessages = {
   'deposit.add.pendingAssets.description':
     'Los siguientes activos se han enviado correctamente, pero la transacción del otro lado del activo no ha finalizado o ha fallado:',
   'deposit.add.pendingAssets.recoveryDescriptionRune':
-    'Tenga en cuenta: Las transacciones de un par de activos pueden tardar un tiempo diferente al ejecutarse en diferentes blockchains. En caso de fallos, usted tiene una manera de retirar los activos pendientes utilizando la herramienta de recuperación de THORSwap en {url}. Esta característica no está disponible actualmente en ASGARDEX escritorio.',
+    'Tenga en cuenta: Las transacciones de un par de activos pueden tardar un tiempo diferente al ejecutarse en diferentes blockchains. En caso de fallos, usted tiene una manera de retirar los activos pendientes utilizando la herramienta de recuperación de THORSwap en {url}. Esta característica no está disponible actualmente en Thwallet escritorio.',
   'deposit.add.pendingAssets.recoveryDescriptionAsset': `Para completar una adición de LP de Asset: Usa la opción de enviar en la cartera para enviar la cantidad de Asset con la nota al inboundAddress`,
   'deposit.add.pendingAssets.recoveryTitle': 'Abrir la herramienta de recuperación',
   'deposit.add.asymAssets.title': 'Depósito asimétrico encontrado',
   'deposit.add.asymAssets.description':
     'La adición de un par de activos simétricos ha sido desactivada debido a un depósito asimétrico previo de activo(s) siguiente(s):',
   'deposit.add.asymAssets.recoveryDescription':
-    'El depósito asimétrico no está soportado actualmente en ASGARDEX desktop. Sin embargo, puede utilizar esta función en THORSwap para retirar un depósito asimétrico anterior.',
+    'El depósito asimétrico no está soportado actualmente en Thwallet desktop. Sin embargo, puede utilizar esta función en THORSwap para retirar un depósito asimétrico anterior.',
   'deposit.add.asymAssets.recoveryTitle': 'THORSwap',
   'deposit.add.assetMissmatch.title': 'Se ha encontrado una discordancia de activos',
   'deposit.add.assetMissmatch.description':

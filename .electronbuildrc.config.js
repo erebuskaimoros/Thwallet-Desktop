@@ -1,9 +1,7 @@
 module.exports = {
-  // Reverse-DNS id for Flathub verification under asgardex.com
-  // (token: https://asgardex.com/.well-known/org.flathub.VerifiedApps.txt)
-  appId: 'com.asgardex.Asgardex',
-  productName: 'ASGARDEX',
-  copyright: 'Copyright © 2025 ${author}',
+  appId: 'io.thwallet.desktop',
+  productName: 'Thwallet',
+  copyright: 'Copyright © 2026 Thwallet Contributors (derived from ASGARDEX Desktop, MIT License)',
 
   files: [
     'resources/icon.png',
@@ -19,7 +17,7 @@ module.exports = {
     '!**/node_modules/{vite,vite-plugin-node-polyfills,vite-plugin-wasm,rollup,@rollup,esbuild,@esbuild,lightningcss,lightningcss-*,typescript,jiti}{,/**/*}',
     'package.json'
   ],
-  afterSign: 'scripts/notarize.js',
+  // Notarization disabled until a Thwallet-owned Apple Developer signing identity is configured.
   // Electron fuses: flipped in the packaged binary by electron-builder right before signing
   // (so before the afterSign notarize hook). Packaged builds only; `yarn dev` is unaffected.
   // A fuse that is not listed keeps Electron's default. Check a build with
@@ -96,14 +94,9 @@ module.exports = {
       }
     ]
   },
-  // Keep Windows uninstall/upgrade identity after appId rename for Flathub
-  // (org.thorchain.asgardex → com.asgardex.Asgardex). electron-builder defaults
-  // APP_GUID to UUID.v5(appId, NSIS namespace); pin the pre-rename value so NSIS
-  // replaces the existing install instead of installing side-by-side.
-  // UUID.v5("org.thorchain.asgardex", "50e065bc-3134-11e6-9bab-38c9862bdaf3")
-  nsis: {
-    guid: '5bcaf717-02bc-561e-bd5c-5ecf0e404bb5'
-  },
+  // Let electron-builder derive a fresh Windows NSIS uninstall GUID from appId (`io.thwallet.desktop`)
+  // so Thwallet never collides with or overwrites an existing ASGARDEX installation.
+  nsis: {},
   linux: {
     artifactName: '${productName}-${version}-${os}.${ext}',
     category: 'Finance',
@@ -125,9 +118,9 @@ module.exports = {
     // electron-builder 26: `[Desktop Entry]` keys go under `desktop.entry`.
     desktop: {
       entry: {
-        Comment: 'ASGARDEX',
-        Icon: 'asgardex',
-        Name: 'ASGARDEX',
+        Comment: 'Thwallet',
+        Icon: 'thwallet',
+        Name: 'Thwallet',
         StartupNotify: 'true',
         Terminal: 'false',
         Type: 'Application',
@@ -160,27 +153,13 @@ module.exports = {
       '--talk-name=org.freedesktop.Notifications',
       // Hardware wallet (Ledger) USB access via host udev/USB devices
       '--device=all',
-      // Read-only access to the native (.deb/AppImage) config dir so the
-      // first-run migration can import existing keystores into the sandbox.
-      // Use the LITERAL host path, not the `xdg-config` token: the token
-      // bind-mounts onto the app's own per-app config dir (so `:ro` would make
-      // the whole data dir read-only), whereas the literal path mounts the host
-      // dir separately, keeping the app's sandbox data writable.
-      // The app's own data lives in the per-app sandbox dir (no grant needed);
-      // export/import of keystore files goes through the FileChooser portal.
-      // Note: case-sensitive — must match app.name (`ASGARDEX`).
-      '--filesystem=~/.config/ASGARDEX:ro',
-      // One-time migration from the previous Flatpak id (org.thorchain.asgardex).
-      '--filesystem=~/.var/app/org.thorchain.asgardex/config/ASGARDEX:ro',
+      // Read-only access to the native Thwallet config dir only (never mount ASGARDEX host config).
+      '--filesystem=~/.config/Thwallet:ro',
       // Vultisig SDK default store (native deb/AppImage). RO import only —
       // live Flatpak vaults go under app config (APP_DATA_DIR/vultisig).
       '--filesystem=~/.vultisig:ro'
     ]
   },
-  publish: {
-    provider: 'github',
-    owner: 'asgardex',
-    repo: 'asgardex-desktop',
-    private: false
-  }
+  // Publishing disabled until Thwallet-owned signed releases are configured.
+  publish: null
 }

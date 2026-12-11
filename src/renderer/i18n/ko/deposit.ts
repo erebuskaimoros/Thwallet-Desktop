@@ -56,7 +56,7 @@ const deposit: DepositMessages = {
   'deposit.add.asymAssets.description':
     '이전 비대칭 입금으로 인해 다음 자산에 대해 대칭 자산 쌍 추가가 비활성화되었습니다:',
   'deposit.add.asymAssets.recoveryDescription':
-    'ASGARDEX 데스크톱에서는 현재 비대칭 입금을 지원하지 않습니다. 하지만 THORSwap에서 이 기능을 사용해 이전 비대칭 입금을 출금할 수 있습니다.',
+    'Thwallet 데스크톱에서는 현재 비대칭 입금을 지원하지 않습니다. 하지만 THORSwap에서 이 기능을 사용해 이전 비대칭 입금을 출금할 수 있습니다.',
   'deposit.add.asymAssets.recoveryTitle': 'THORSwap',
   'deposit.add.assetMissmatch.title': '자산 불일치 발견',
   'deposit.add.assetMissmatch.description':

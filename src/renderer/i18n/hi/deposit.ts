@@ -55,7 +55,7 @@ const deposit: DepositMessages = {
   'deposit.add.asymAssets.title': 'असममित जमा पाया गया',
   'deposit.add.asymAssets.description': 'पिछले असममित जमा के कारण सममित एसेट जोड़ी जोड़ना बंद है: ',
   'deposit.add.asymAssets.recoveryDescription':
-    'असममित जोड़ना ASGARDEX के वर्तमान संस्करण में समर्थित नहीं है। हालांकि, आप THORSwap का उपयोग करके पिछले असममित जमा को निकाल सकते हैं।',
+    'असममित जोड़ना Thwallet के वर्तमान संस्करण में समर्थित नहीं है। हालांकि, आप THORSwap का उपयोग करके पिछले असममित जमा को निकाल सकते हैं।',
   'deposit.add.asymAssets.recoveryTitle': 'THORSwap',
   'deposit.add.assetMissmatch.title': 'एसेट्स की असंगति का पता चला',
   'deposit.add.assetMissmatch.description':

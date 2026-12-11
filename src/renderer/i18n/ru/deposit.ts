@@ -58,7 +58,7 @@ const deposit: DepositMessages = {
   'deposit.add.asymAssets.description':
     'Добавление симметричной пары активов отключено из-за предыдущего не симметричного депозита следующего(их) актива(ов):',
   'deposit.add.asymAssets.recoveryDescription':
-    'Асимметричное добавление не поддерживается в текущей версии ASGARDEX. Однако вы можете использовать эту функцию в THORSwap, чтобы снять предыдущий асимметричный депозит.',
+    'Асимметричное добавление не поддерживается в текущей версии Thwallet. Однако вы можете использовать эту функцию в THORSwap, чтобы снять предыдущий асимметричный депозит.',
   'deposit.add.asymAssets.recoveryTitle': 'THORSwap',
   'deposit.add.assetMissmatch.title': 'Обнаружено несоответствие активов',
   'deposit.add.assetMissmatch.description':

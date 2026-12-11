@@ -240,7 +240,7 @@ const exportKeystore = async () => {
     if (!keystore) {
       throw Error(`Can't export keystore - keystore is missing in wallet list`)
     }
-    const fileName = `asgardex-${FP.pipe(wallets, getKeystoreWalletName(id), O.toNullable) || 'keystore'}.json`
+    const fileName = `thwallet-${FP.pipe(wallets, getKeystoreWalletName(id), O.toNullable) || 'keystore'}.json`
     return await window.apiKeystore.exportKeystore({ fileName, keystore })
   } catch (error) {
     return Promise.reject(error)

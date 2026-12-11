@@ -1,9 +1,9 @@
 {
-  "name": "asgardex",
-  "productName": "ASGARDEX",
-  "desktopName": "com.asgardex.Asgardex.desktop",
+  "name": "thwallet-desktop",
+  "productName": "Thwallet",
+  "desktopName": "io.thwallet.desktop.desktop",
   "version": "1.48.0",
-  "description": "WALLET AND EXCHANGE CLIENT FOR THORCHAIN, MAYACHAIN, CHAINFLIP",
+  "description": "Independent self-custody desktop wallet for THORChain and multi-chain swaps (MIT fork of ASGARDEX Desktop)",
   "main": "build/main/electron.js",
   "scripts": {
     "dev": "electron-vite dev",
@@ -15,7 +15,7 @@
     "test": "vitest --config vite.test.config.ts",
     "package": "yarn build && yarn package:electron",
     "package:electron": "yarn force-rebuild-native-deps && electron-builder build -c.extraMetadata.main=build/main/electron.js --config .electronbuildrc.config.js",
-    "package:ci": "yarn postinstall && yarn build && yarn package:electron --publish always",
+    "package:ci": "yarn postinstall && yarn build && yarn package:electron --publish never",
     "postinstall": "git config blame.ignoreRevsFile .git-blame-ignore-revs && install-electron && yarn force-rebuild-native-deps && electron-builder install-app-deps",
     "lint": "trunk check --filter=eslint --filter=prettier",
     "check:trunk": "cross-env-shell ./scripts/trunk-check.sh",
@@ -30,14 +30,17 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/asgardex/asgardex-desktop"
+    "url": "https://github.com/erebuskaimoros/Thwallet-Desktop"
   },
   "author": {
-    "name": "ASGARDEX Maintainers",
-    "email": "accounts@thorchain.org",
-    "url": "https://asgardex.com/"
+    "name": "Thwallet Contributors"
   },
   "contributors": [
+    {
+      "name": "ASGARDEX Maintainers",
+      "email": "accounts@thorchain.org",
+      "url": "https://asgardex.com/"
+    },
     {
       "name": "THORChain Admin",
       "email": "accounts@thorchain.org",
@@ -46,29 +49,31 @@
   ],
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/asgardex/asgardex-desktop/issues"
+    "url": "https://github.com/erebuskaimoros/Thwallet-Desktop/issues"
   },
   "keywords": [
+    "thwallet",
     "thorchain",
-    "asgardex",
     "thornode",
     "bitcoin",
     "bitcoin cash",
     "litecoin",
     "ethereum",
-    "binance chain",
     "doge",
     "cosmos",
     "bsc",
     "avax",
-    "mayachain",
-    "dash",
-    "arb"
+    "base",
+    "solana",
+    "tron",
+    "xrp",
+    "zcash",
+    "mayachain"
   ],
   "workspaces": [
-    "asgardex-desktop"
+    "thwallet-desktop"
   ],
-  "homepage": "https://thorchain.org",
+  "homepage": "https://github.com/erebuskaimoros/Thwallet-Desktop",
   "dependencies": {
     "@asgardex/asgardex-theme": "^0.2.0",
     "@chainflip/sdk": "2.3.2",

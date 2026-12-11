@@ -106,7 +106,7 @@ const settings: SettingMessages = {
   'settings.privateData.subtitle': 'Mantente oculto, mantente seguro',
   'settings.ledgerMode.title': 'Modo Ledger',
   'settings.ledgerMode.subtitle': 'Usar billetera de hardware sin configuración de keystore',
-  'settings.version.subtitle': 'Versión del software Asgardex',
+  'settings.version.subtitle': 'Versión del software Thwallet',
   'settings.chain.changeButton': 'Cambiar cadena',
   'settings.protocols.title': 'Protocolos',
   'settings.protocols.subtitle': 'Seleccionar protocolos para enrutamiento óptimo de intercambios',

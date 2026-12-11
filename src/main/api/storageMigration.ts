@@ -20,11 +20,8 @@ const VULTISIG_MIGRATION_MARKER = path.join(VULTISIG_DIR, '.host-vultisig-migrat
 const VULTISIG_STAGING_DIR = path.join(APP_DATA_DIR, 'vultisig.migrating')
 const VULTISIG_STAGING_MARKER = path.join(VULTISIG_STAGING_DIR, '.host-vultisig-migrated')
 
-/**
- * Previous Flatpak app id (pre Flathub / asgardex.com reverse-DNS rename).
- * finishArgs grants read-only access so first launch can import wallets.
- */
-const LEGACY_FLATPAK_APP_ID = 'org.thorchain.asgardex'
+// Never import legacy upstream ASGARDEX Flatpak data — Thwallet Desktop keeps
+// its own isolated storage tree under APP_NAME (`Thwallet`).
 
 /**
  * Returns `true` if the given `wallets.json` exists and holds at least one wallet.
@@ -103,24 +100,19 @@ const vaultTreeMtimeMs = async (dir: string): Promise<number | undefined> => {
 const hostStorageCandidates = (): string[] => {
   const home = os.homedir()
   return [
-    // Native .deb / AppImage install
-    path.join(home, '.config', APP_NAME, 'storage'),
-    // Legacy Flatpak id sandbox (org.thorchain.asgardex → com.asgardex.Asgardex)
-    path.join(home, '.var', 'app', LEGACY_FLATPAK_APP_ID, 'config', APP_NAME, 'storage')
+    // Native .deb / AppImage install for Thwallet only
+    path.join(home, '.config', APP_NAME, 'storage')
   ]
 }
 
 /**
- * Host Vultisig FileStorage dirs (SDK default is ~/.vultisig, not under ASGARDEX).
- * finishArgs: `~/.vultisig:ro` plus existing legacy ASGARDEX config grant.
+ * Host Vultisig FileStorage dirs (SDK default is ~/.vultisig).
  */
 const hostVultisigCandidates = (): string[] => {
   const home = os.homedir()
   return [
     // Native .deb / AppImage (and any host write using SDK default path)
-    path.join(home, '.vultisig'),
-    // Only populated if an older Flatpak build relocated vaults under APP_DATA_DIR
-    path.join(home, '.var', 'app', LEGACY_FLATPAK_APP_ID, 'config', APP_NAME, 'vultisig')
+    path.join(home, '.vultisig')
   ]
 }
 
@@ -132,12 +124,7 @@ type HostCandidate = {
 const rankCandidates = (withData: HostCandidate[]): string | undefined => {
   if (withData.length === 0) return undefined
 
-  withData.sort((a, b) => {
-    if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs
-    const aLegacy = a.dir.includes(LEGACY_FLATPAK_APP_ID) ? 1 : 0
-    const bLegacy = b.dir.includes(LEGACY_FLATPAK_APP_ID) ? 1 : 0
-    return bLegacy - aLegacy
-  })
+  withData.sort((a, b) => b.mtimeMs - a.mtimeMs)
 
   return withData[0].dir
 }

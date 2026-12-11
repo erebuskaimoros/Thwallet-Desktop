@@ -62,7 +62,6 @@ const EXTERNALS_WHITELIST = [
   'insight.dash.org',
 
   'midgard.mayachain.com',
-  'asgardex.com',
   'arbiscan.io',
   'explorer.solana.com',
   'adastat.net',
@@ -101,7 +100,7 @@ export const openExternal = (target: string) => {
       // different host.
       return shell.openExternal(url.href)
     }
-    return Promise.reject(`URL ${target} has been blocked by ASGARDEX`)
+    return Promise.reject(`URL ${target} has been blocked by Thwallet`)
   } catch (_e) {
     return Promise.reject(`URL ${target} could not be parsed`)
   }

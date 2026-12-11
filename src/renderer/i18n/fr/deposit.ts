@@ -57,7 +57,7 @@ const deposit: DepositMessages = {
   'deposit.add.asymAssets.description':
     "L'ajout symétrique d'une paire d'actifs a été désactivé en raison d'un précédent dépôt asymétrique des actifs suivants :",
   'deposit.add.asymAssets.recoveryDescription':
-    "Le dépôt asymétrique n'est actuellement pas pris en charge dans ASGARDEX Dekstop. Cependant, vous pouvez utiliser cette fonctionnalité dans THORSwap pour retirer un précédent dépôt asymétrique.",
+    "Le dépôt asymétrique n'est actuellement pas pris en charge dans Thwallet Dekstop. Cependant, vous pouvez utiliser cette fonctionnalité dans THORSwap pour retirer un précédent dépôt asymétrique.",
   'deposit.add.asymAssets.recoveryTitle': 'THORSwap',
   'deposit.add.assetMissmatch.title': "Non-concordance d'actifs trouvée",
   'deposit.add.assetMissmatch.description':
