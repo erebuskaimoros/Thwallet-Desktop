@@ -37,6 +37,25 @@ export type V3TokensResponse = {
   supportedChainIds?: string[]
 }
 
+export type V3TokenListScope = 'catalog' | 'all'
+
+export type V3TokenSource = 'catalog' | 'lifi' | 'coingecko'
+
+export type V3UnifiedToken = {
+  identifier: string
+  address?: string | null
+  chain: string
+  chainId: string
+  coingeckoId?: string | null
+  decimals?: number | null
+  logoURI?: string | null
+  name?: string | null
+  shortCode?: string | null
+  ticker?: string | null
+  providers: string[]
+  source?: V3TokenSource | string | null
+}
+
 export type V3NetworkFee = {
   kind: 'legacy' | 'eip1559' | 'utxo' | 'solana'
   gasPrice?: string

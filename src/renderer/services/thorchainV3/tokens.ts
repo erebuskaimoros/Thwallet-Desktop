@@ -28,6 +28,7 @@ import {
   THORChain,
   ZECChain
 } from '../../../shared/utils/chainIds'
+import type { V3UnifiedToken } from './types'
 
 /**
  * THORChain Swap API v3 chainId ↔ Desktop Chain mapping.
@@ -224,4 +225,93 @@ export const v3NeedsSourceAddress = (chain: Chain, provider: string): boolean =>
   const upper = provider.trim().toUpperCase()
   if (upper === 'THORCHAIN_MEMOLESS') return false
   return isV3EvmChain(chain) || chain === TRONChain || chain === SOLChain
+}
+
+const NATIVE_V3_IDENTIFIER_BY_CHAIN: Readonly<Partial<Record<Chain, string>>> = {
+  [THORChain]: 'THOR.RUNE',
+  [MAYAChain]: 'MAYA.CACAO',
+  [GAIAChain]: 'GAIA.ATOM'
+}
+
+/**
+ * Validates and normalizes the optional `chain` query parameter for `GET /v3/tokens/all`.
+ * The server accepts ONE chain code or chainId per request and rejects comma-separated
+ * lists (e.g. `"ETH,BSC"`) with HTTP 400, so invalid filters fail fast client-side.
+ */
+export const normalizeV3ChainFilter = (chain?: string | null): string | undefined => {
+  if (chain == null) return undefined
+  const trimmed = chain.trim()
+  if (!trimmed) return undefined
+  if (trimmed.includes(',') || /\s/.test(trimmed)) {
+    throw new Error(`GET /v3/tokens/all accepts a single chain code or chainId per request (got "${trimmed}")`)
+  }
+  return trimmed
+}
+
+export const chainToV3Filter = (chain: Chain): string | undefined => CHAIN_TO_V3_CHAIN_ID[chain]
+
+/**
+ * Matches a unified token entry strictly by contract/mint **address** (never by ticker,
+ * per THORChain Swap API v3 outside-token safety guidance). Case-insensitive on EVM hex
+ * addresses; exact Base58 case on Solana and TRON.
+ */
+export const findV3TokenByAddress = (
+  tokens: readonly V3UnifiedToken[],
+  chain: Chain,
+  address: string
+): V3UnifiedToken | undefined => {
+  const targetChainId = CHAIN_TO_V3_CHAIN_ID[chain]
+  const trimmedAddress = address.trim()
+  if (!targetChainId || !trimmedAddress) return undefined
+  const evm = isV3EvmChain(chain)
+  const needle = evm ? trimmedAddress.toLowerCase() : trimmedAddress
+
+  return tokens.find((entry) => {
+    if (entry.chainId.trim().toLowerCase() !== targetChainId.toLowerCase()) return false
+    const candidate = entry.address?.trim() ?? ''
+    if (!candidate) return false
+    return evm ? candidate.toLowerCase() === needle : candidate === needle
+  })
+}
+
+/**
+ * Finds the native coin entry for a chain in `/v3/tokens/all`.
+ * Multi-asset address-less Cosmos/THOR/Maya chains match their canonical settlement coin
+ * (`THOR.RUNE`, `MAYA.CACAO`, `GAIA.ATOM`) rather than returning an arbitrary address-less token.
+ */
+export const findV3NativeToken = (
+  tokens: readonly V3UnifiedToken[],
+  chain: Chain
+): V3UnifiedToken | undefined => {
+  const targetChainId = CHAIN_TO_V3_CHAIN_ID[chain]
+  if (!targetChainId) return undefined
+  const requiredIdentifier = NATIVE_V3_IDENTIFIER_BY_CHAIN[chain]
+
+  return tokens.find((entry) => {
+    if (entry.chainId.trim().toLowerCase() !== targetChainId.toLowerCase()) return false
+    if (entry.address && entry.address.trim().length > 0) return false
+    if (requiredIdentifier) {
+      return entry.identifier.trim().toUpperCase() === requiredIdentifier
+    }
+    return true
+  })
+}
+
+/**
+ * Resolves a Desktop `AnyAsset` to its matching `/v3/tokens/all` entry strictly by native chain
+ * or contract/mint address (never by ticker alone).
+ */
+export const matchV3UnifiedToken = (
+  tokens: readonly V3UnifiedToken[],
+  asset: AnyAsset
+): V3UnifiedToken | undefined => {
+  if (!isV3QuotableAsset(asset)) return undefined
+  if (asset.type === AssetType.NATIVE) {
+    return findV3NativeToken(tokens, asset.chain)
+  }
+  const dashIdx = asset.symbol.indexOf('-')
+  if (dashIdx <= 0) return undefined
+  const contract = asset.symbol.slice(dashIdx + 1).trim()
+  if (!contract) return undefined
+  return findV3TokenByAddress(tokens, asset.chain, contract)
 }

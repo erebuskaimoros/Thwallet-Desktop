@@ -7,15 +7,21 @@ import {
   assetToV3Identifier,
   buildV3PreviewRequest,
   createThorchainV3TransactionTrackingService,
+  DEFAULT_TOKENS_ALL_CACHE_TTL_MS,
   decimalStringToBaseAmount,
+  findV3NativeToken,
+  findV3TokenByAddress,
   isThorchainV3Enabled,
   isV3QuotableAsset,
+  matchV3UnifiedToken,
   memoBuyAssetMatchesTarget,
   mergeV3RouteWithCommit,
+  normalizeV3ChainFilter,
   parseMemoTradeLimit,
   parseRetryAfterMs,
   parseXrpDestinationTag,
   protocolsToV3Providers,
+  sortV3Routes,
   swapMemoHasAffiliate,
   swapMemoHasDexAggregatorTail,
   ThorchainV3Client,
@@ -24,7 +30,8 @@ import {
   v3RouteToExtendedQuoteSwap,
   validateCommittedV3Swap,
   validateMemolessPreflightResponse,
-  type V3Route
+  type V3Route,
+  type V3UnifiedToken
 } from './index'
 
 const jsonResponse = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
@@ -1114,6 +1121,181 @@ describe('services/thorchainV3', () => {
         localStorage.clear()
         vi.useRealTimers()
       }
+    })
+  })
+
+  describe('unsorted /v3/rate ranking & /v3/tokens/all ETag caching', () => {
+    it('sorts unsorted /v3/rate routes for exact-input, guaranteedOnly, and exact-output modes', async () => {
+      const low: V3Route = { providers: ['THORCHAIN'], expectedBuyAmount: '10.0', minBuyAmount: '9.8' }
+      const highFloating: V3Route = { providers: ['NEAR'], expectedBuyAmount: '12.5', minBuyAmount: null }
+      const midGuaranteed: V3Route = { providers: ['MAYACHAIN'], expectedBuyAmount: '11.2', minBuyAmount: '10.9' }
+
+      // Standard exact-input: descending by expectedBuyAmount
+      expect(sortV3Routes([low, highFloating, midGuaranteed]).map((r) => r.providers?.[0])).toEqual([
+        'NEAR',
+        'MAYACHAIN',
+        'THORCHAIN'
+      ])
+
+      // guaranteedOnly: drops floating routes and ranks descending by minBuyAmount
+      expect(
+        sortV3Routes([low, highFloating, midGuaranteed], { guaranteedOnly: true }).map((r) => r.providers?.[0])
+      ).toEqual(['MAYACHAIN', 'THORCHAIN'])
+
+      // exactOutput: ranks ascending by lowest positive expectedSellAmount (fallback to positive sellAmount)
+      const expensive: V3Route = {
+        providers: ['NEAR'],
+        expectedBuyAmount: '100',
+        sellAmount: '0.055',
+        expectedSellAmount: '0.052'
+      }
+      const cheaper: V3Route = {
+        providers: ['MAYACHAIN'],
+        expectedBuyAmount: '100',
+        sellAmount: '0.058',
+        expectedSellAmount: '0.049'
+      }
+      const ceilingOnly: V3Route = {
+        providers: ['THORCHAIN'],
+        expectedBuyAmount: '100',
+        sellAmount: '0.050'
+      }
+      expect(sortV3Routes([expensive, cheaper, ceilingOnly], { exactOutput: true }).map((r) => r.providers?.[0])).toEqual([
+        'MAYACHAIN',
+        'THORCHAIN',
+        'NEAR'
+      ])
+
+      // ThorchainV3Client.rate() sorts responses automatically based on request mode
+      const fetchFn: typeof fetch = vi.fn(async () => jsonResponse({ routes: [low, highFloating, midGuaranteed] }, 200))
+      const client = new ThorchainV3Client({ apiKey: 'k', fetchFn })
+      const stdRes = await client.rate({
+        sellAsset: 'BTC.BTC',
+        buyAsset: 'ETH.ETH',
+        sellAmount: '1',
+        slippage: 3
+      })
+      expect(stdRes.routes?.map((r) => r.providers?.[0])).toEqual(['NEAR', 'MAYACHAIN', 'THORCHAIN'])
+
+      const guarRes = await client.rate({
+        sellAsset: 'BTC.BTC',
+        buyAsset: 'ETH.ETH',
+        sellAmount: '1',
+        slippage: 3,
+        guaranteedOnly: true
+      })
+      expect(guarRes.routes?.map((r) => r.providers?.[0])).toEqual(['MAYACHAIN', 'THORCHAIN'])
+    })
+
+    it('caches /v3/tokens/all per (scope, chain), honors ETag/304, coalesces in-flight calls, and matches by address only', async () => {
+      let nowMs = 1_700_000_000_000
+      const ethTokens: V3UnifiedToken[] = [
+        {
+          identifier: 'ETH.ETH',
+          address: null,
+          chain: 'ETH',
+          chainId: '1',
+          decimals: 18,
+          ticker: 'ETH',
+          providers: ['THORCHAIN', 'NEAR'],
+          source: 'catalog'
+        },
+        {
+          identifier: 'ETH.0XB788144DF611029C60B859DF47E79B7726C4DEBA',
+          address: '0xb788144df611029c60b859df47e79b7726c4deba',
+          chain: 'ETH',
+          chainId: '1',
+          decimals: 18,
+          ticker: 'FAKE',
+          providers: ['UNISWAP_V3'],
+          source: 'coingecko'
+        }
+      ]
+      const solTokens: V3UnifiedToken[] = [
+        {
+          identifier: 'SOL.EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+          address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+          chain: 'SOL',
+          chainId: 'solana',
+          decimals: 6,
+          ticker: 'USDC',
+          providers: ['LIFI'],
+          source: 'lifi'
+        }
+      ]
+
+      const seen: Array<{ url: string; ifNoneMatch?: string }> = []
+      const fetchFn: typeof fetch = vi.fn(async (input, init) => {
+        const url = String(input)
+        const headers = (init?.headers ?? {}) as Record<string, string>
+        seen.push({ url, ifNoneMatch: headers['If-None-Match'] })
+
+        if (url.includes('scope=all') && url.toLowerCase().includes('chain=eth')) {
+          if (headers['If-None-Match'] === '"etag-eth-all"') {
+            return new Response(null, { status: 304, headers: { ETag: '"etag-eth-all"' } })
+          }
+          return jsonResponse(ethTokens, 200, { ETag: '"etag-eth-all"' })
+        }
+        if (url.includes('scope=all') && url.toLowerCase().includes('chain=sol')) {
+          return jsonResponse(solTokens, 200, { ETag: '"etag-sol-all"' })
+        }
+        return jsonResponse([], 200, { ETag: '"etag-default"' })
+      })
+
+      const client = new ThorchainV3Client({ apiKey: 'k', fetchFn, nowFn: () => nowMs })
+
+      // 1. Concurrent first calls coalesce into ONE HTTP request and store ETag
+      const [loadedEthA, loadedEthB] = await Promise.all([
+        client.getTokensAll({ scope: 'all', chain: 'eth' }),
+        client.getTokensAll({ scope: 'all', chain: 'ETH' })
+      ])
+      expect(loadedEthA).toHaveLength(2)
+      expect(loadedEthB).toHaveLength(2)
+      expect(seen).toHaveLength(1)
+      expect(client.getCachedTokensAllEtag({ scope: 'all', chain: 'ETH' })).toBe('"etag-eth-all"')
+
+      // 2. Subsequent call within TTL returns cached tokens without network call
+      const cachedHit = await client.getTokensAll({ scope: 'all', chain: 'ETH' })
+      expect(cachedHit).toHaveLength(2)
+      expect(seen).toHaveLength(1)
+
+      // 3. After TTL expiry, sends If-None-Match and honors 304 Not Modified
+      nowMs += DEFAULT_TOKENS_ALL_CACHE_TTL_MS + 1_000
+      const refreshed = await client.getTokensAll({ scope: 'all', chain: 'ETH' })
+      expect(refreshed).toHaveLength(2)
+      expect(seen).toHaveLength(2)
+      expect(seen[1].ifNoneMatch).toBe('"etag-eth-all"')
+
+      // 4. Separate (scope, chain) key maintains independent ETag & payload
+      const loadedSol = await client.getTokensAll({ scope: 'all', chain: 'SOL' })
+      expect(loadedSol).toHaveLength(1)
+      expect(client.getCachedTokensAllEtag({ scope: 'all', chain: 'SOL' })).toBe('"etag-sol-all"')
+
+      // 5. Rejects comma-separated multi-chain parameter up front
+      expect(() => normalizeV3ChainFilter('ETH,BSC')).toThrow(/single chain/i)
+      await expect(client.getTokensAll({ scope: 'all', chain: 'ETH,BSC' })).rejects.toThrow(/single chain/i)
+
+      // 6. Strict address matching: case-insensitive EVM, exact Base58 Solana
+      expect(
+        findV3TokenByAddress(loadedEthA, 'ETH', '0xB788144DF611029C60B859DF47E79B7726C4DEBA')?.identifier
+      ).toBe('ETH.0XB788144DF611029C60B859DF47E79B7726C4DEBA')
+      expect(
+        findV3TokenByAddress(loadedSol, 'SOL', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')?.identifier
+      ).toBe('SOL.EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')
+      expect(
+        findV3TokenByAddress(loadedSol, 'SOL', 'epjfwdd5aufqssqem2qn1xzybapc8g4weggkzwytdt1v')
+      ).toBeUndefined()
+
+      // 7. THORChain native lookup picks THOR.RUNE (not address-less THOR.TCY)
+      const thorTokens: V3UnifiedToken[] = [
+        { identifier: 'THOR.TCY', address: null, chain: 'THOR', chainId: 'thorchain-1', ticker: 'TCY', providers: ['THORCHAIN'], source: 'catalog' },
+        { identifier: 'THOR.RUNE', address: null, chain: 'THOR', chainId: 'thorchain-1', ticker: 'RUNE', providers: ['THORCHAIN'], source: 'catalog' }
+      ]
+      expect(findV3NativeToken(thorTokens, 'THOR')?.identifier).toBe('THOR.RUNE')
+      expect(matchV3UnifiedToken(thorTokens, assetFromStringEx('THOR.RUNE')!)?.identifier).toBe('THOR.RUNE')
+      expect(
+        matchV3UnifiedToken(loadedSol, assetFromStringEx('SOL.USDC-EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')!)?.identifier
+      ).toBe('SOL.EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')
     })
   })
 })
